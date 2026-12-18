@@ -9,6 +9,7 @@
   const settings = {
     thickness: 1.1,
     organic: 0.9,
+    roughness: 1,
     bark: 'oak',
     foliage: 'summer'
   };
@@ -440,6 +441,142 @@
     sakura: ['#ffb7c5', '#ff9eb5', '#ffcce0', '#f78da7', '#fff0f5', '#e86f8c'],
     meadow: ['#4c9141', '#8bc34a', '#f1c40f', '#e67e22', '#ffb7c5', '#3a7532']
   };
+
+  // Bake organic silhouettes and relief once, just as bark uses a height map.
+  // Coloured, sun-lit sprites are shared by the moving leaves, so no pixel
+  // readbacks or procedural noise are needed in the animation loop.
+  const leafSurfaces = [];
+  const leafSprites = new Map();
+  const LEAF_TEX_W = 64;
+  const LEAF_TEX_H = 96;
+  const LEAF_LIGHT_STEPS = 16;
+  let leafLight = null;
+
+  function getLeafSurface(variant) {
+    if (leafSurfaces[variant]) return leafSurfaces[variant];
+    const w = LEAF_TEX_W;
+    const h = LEAF_TEX_H;
+    const count = w * h;
+    const relief = new Float32Array(count);
+    const alpha = new Float32Array(count);
+    const tone = new Float32Array(count);
+    const veins = new Float32Array(count);
+    const normals = new Float32Array(count * 3);
+    const noise = makePerlin(7817 + variant * 431);
+    const breadth = [0.54, 0.63, 0.46, 0.57][variant];
+    const bend = [-0.08, 0.07, 0.1, -0.04][variant];
+
+    for (let py = 0; py < h; py++) {
+      const y = ((py + 0.5) / h - 0.5) * 2.4;
+      const t = (y + 1) / 1.8;
+      if (t <= 0 || t >= 1) continue;
+      const center = bend * Math.sin(t * Math.PI);
+      const profile = breadth * Math.pow(Math.sin(t * Math.PI), 0.78)
+        * (0.86 + t * 0.2);
+      for (let px = 0; px < w; px++) {
+        const i = py * w + px;
+        const x = ((px + 0.5) / w - 0.5) * 1.6 - center;
+        const side = x < 0 ? -1 : 1;
+        // Fine teeth, asymmetric margins and a tapered tip replace the triangle.
+        const edge = profile * (1 + side * 0.045
+          + 0.026 * Math.sin(t * Math.PI * 32 + side * 0.7 + variant));
+        alpha[i] = clamp((edge - Math.abs(x)) / 0.025 + 0.5, 0, 1);
+        const across = clamp(x / edge, -1, 1);
+        const grain = noise.fbm2(x * 13 + 4, t * 18, 3);
+        const mottle = noise.fbm2(x * 4 + 8, t * 6, 3);
+        const midrib = Math.exp(-Math.pow(x / 0.022, 2));
+        // Secondary veins sweep from the central rib toward the leaf tip.
+        const phase = (t + Math.abs(x) * 0.34 + side * 0.018) * 7;
+        const distance = Math.abs(phase - Math.round(phase));
+        const secondary = Math.exp(-Math.pow(distance / 0.055, 2))
+          * Math.pow(Math.max(0, 1 - Math.abs(across)), 0.35);
+        veins[i] = Math.max(midrib, secondary * 0.65);
+        relief[i] = 0.11 * (1 - across * across) * Math.sin(Math.PI * t)
+          + 0.025 * midrib + 0.012 * secondary + grain * 0.003;
+        tone[i] = 1 + mottle * 0.14 + grain * 0.035
+          - Math.pow(Math.abs(across), 5) * 0.1;
+      }
+    }
+
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x;
+        const nx = -(relief[i + 1] - relief[i - 1]) * w / 3.2;
+        const ny = -(relief[i + w] - relief[i - w]) * h / 4.8;
+        const inv = 1 / Math.hypot(nx, ny, 1);
+        normals[i * 3] = nx * inv;
+        normals[i * 3 + 1] = ny * inv;
+        normals[i * 3 + 2] = inv;
+      }
+    }
+    const surface = { alpha, tone, veins, normals };
+    leafSurfaces[variant] = surface;
+    return surface;
+  }
+
+  function getLeafSprite(color, variant, lightStep) {
+    const key = `${color}:${variant}:${lightStep}`;
+    if (leafSprites.has(key)) {
+      const sprite = leafSprites.get(key);
+      leafSprites.delete(key);
+      leafSprites.set(key, sprite);
+      return sprite;
+    }
+    const surface = getLeafSurface(variant);
+    const light = leafLight;
+    const angle = lightStep / LEAF_LIGHT_STEPS * Math.PI * 2;
+    const planar = Math.hypot(light.dirX, light.dirY);
+    const len = Math.hypot(planar, 0.85);
+    const lx = Math.cos(angle) * planar / len;
+    const ly = Math.sin(angle) * planar / len;
+    const lz = 0.85 / len;
+    const base = engine.parseColor(color);
+    const sun = engine.parseColor(light.lightColor);
+    const ambient = engine.parseColor(light.ambient);
+    const strength = clamp(light.intensity, 0, 1);
+    const canvas = document.createElement('canvas');
+    canvas.width = LEAF_TEX_W;
+    canvas.height = LEAF_TEX_H;
+    const ctx = canvas.getContext('2d');
+    const image = ctx.createImageData(canvas.width, canvas.height);
+    const data = image.data;
+    for (let i = 0; i < surface.alpha.length; i++) {
+      if (!surface.alpha[i]) continue;
+      const n = i * 3;
+      // Scale the height-field slopes, preserving a unit-length normal.
+      const nx = surface.normals[n] * settings.roughness;
+      const ny = surface.normals[n + 1] * settings.roughness;
+      const nz = surface.normals[n + 2];
+      const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
+      const diffuse = Math.max(0, (nx * lx + ny * ly + nz * lz) * inv);
+      const edge = 1 - nz * inv;
+      const vein = surface.veins[i];
+      // Soft waxy highlights and warm transmitted light on the thin margins.
+      const specular = Math.pow(Math.max(0, (nx * lx * 0.5
+        + ny * ly * 0.5 + nz * 0.94) * inv), 22) * strength * 0.09;
+      const shade = (0.26 + strength * (0.28 + diffuse * 0.62)) * surface.tone[i];
+      for (let c = 0; c < 3; c++) {
+        const tint = 0.76 + sun[c] / 255 * 0.24;
+        data[i * 4 + c] = clamp(base[c] * shade * tint
+          + ambient[c] * 0.1 + sun[c] * specular
+          + (c === 2 ? 8 : 24) * vein * (0.25 + strength * 0.75)
+          + (c === 2 ? 0 : 14) * edge * strength, 0, 255);
+      }
+      data[i * 4 + 3] = Math.round(surface.alpha[i] * 255);
+    }
+    ctx.putImageData(image, 0, 0);
+    // A short petiole connects the blade to its attachment point.
+    ctx.strokeStyle = engine.mixColor(color, light.shadowColor, 0.4);
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(32, 79);
+    ctx.quadraticCurveTo(32, 84, 34, 88);
+    ctx.stroke();
+    // Bound texture memory even after many mixed-palette showers.
+    if (leafSprites.size >= 1536) leafSprites.delete(leafSprites.keys().next().value);
+    leafSprites.set(key, canvas);
+    return canvas;
+  }
 
   // Smooth & organically perturb a raw user stroke
   function morphStrokeToBranch(rawPoints) {
@@ -928,7 +1065,7 @@
     const ltz = lzRaw / lLen;
 
     const bumpK = id === 'birch' ? 3.4 : 5.8;
-    const slopeScale = bumpK * invScale;
+    const slopeScale = bumpK * invScale * settings.roughness;
     // Sample the gradient a little wider when the texture is minified so
     // fine texel grain is averaged rather than aliasing into sparkle.
     const step = clamp(0.85 / scaleFac, 1, 4);
@@ -1381,6 +1518,7 @@
         spin: (Math.random() - 0.5) * 0.08,
         swayOffset: Math.random() * Math.PI * 2,
         color: palette[Math.floor(Math.random() * palette.length)],
+        variant: Math.floor(Math.random() * 4),
         palette: palette,
         catchChance: 0.45 + Math.random() * 0.45
       });
@@ -1412,7 +1550,9 @@
         dy: ly,
         size: 5.5 + Math.random() * 5.5,
         rot: Math.random() * Math.PI * 2,
-        color: palette[colorIdx]
+        color: palette[colorIdx],
+        variant: Math.floor(Math.random() * 4),
+        tilt: 0.65 + Math.random() * 0.35
       });
     }
 
@@ -1425,17 +1565,17 @@
     });
   }
 
-  function drawTriangleLeaf(ctx, x, y, size, angle, color) {
+  function drawLeaf(ctx, x, y, size, angle, color, variant, tilt = 1) {
+    // Rotate the sun into blade space; quantised directions share baked sprites.
+    const lightAngle = Math.atan2(-leafLight.dirY, -leafLight.dirX) - angle;
+    const step = ((Math.round(lightAngle / (Math.PI * 2) * LEAF_LIGHT_STEPS)
+      % LEAF_LIGHT_STEPS) + LEAF_LIGHT_STEPS) % LEAF_LIGHT_STEPS;
+    const sprite = getLeafSprite(color, variant, step);
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(0, -size);
-    ctx.lineTo(size * 0.72, size * 0.65);
-    ctx.lineTo(-size * 0.72, size * 0.65);
-    ctx.closePath();
-    ctx.fill();
+    ctx.drawImage(sprite, -size * 0.8 * tilt, -size * 1.2,
+      size * 1.6 * tilt, size * 2.4);
     ctx.restore();
   }
 
@@ -1460,6 +1600,7 @@
 
   function updateAndRenderLeaves() {
     if (!width || !height) return;
+    if (!leafLight) leafLight = currentLight();
     leafCtx.clearRect(0, 0, width, height);
     let drewSomething = false;
 
@@ -1475,13 +1616,15 @@
 
       for (const l of cluster.leaves) {
         drewSomething = true;
-        drawTriangleLeaf(
+        drawLeaf(
           leafCtx,
           cluster.x + l.dx + swayX,
           cluster.y + l.dy + swayY,
           l.size,
           l.rot + swayX * 0.04,
-          l.color
+          l.color,
+          l.variant,
+          l.tilt
         );
       }
     }
@@ -1519,7 +1662,8 @@
       }
 
       drewSomething = true;
-      drawTriangleLeaf(leafCtx, leaf.x, leaf.y, leaf.size, leaf.angle, leaf.color);
+      const tilt = leaf.vy === 0 ? 0.8 : 0.55 + 0.45 * Math.abs(Math.cos(leaf.swayOffset * 0.7));
+      drawLeaf(leafCtx, leaf.x, leaf.y, leaf.size, leaf.angle, leaf.color, leaf.variant, tilt);
     }
 
     if (drewSomething || leafLayerHasContent) {
@@ -1554,6 +1698,7 @@
           spin: (Math.random() - 0.5) * 0.12,
           swayOffset: Math.random() * 6,
           color: palette[Math.floor(Math.random() * palette.length)],
+          variant: Math.floor(Math.random() * 4),
           palette: palette,
           catchChance: 0.1
         });
@@ -1614,8 +1759,10 @@
     redrawAllWood();
   }
 
-  // Re-light the wood whenever the sky conditions change
+  // Re-light wood and invalidate baked leaf lighting when sky conditions change.
   engine.on?.('skychange', () => {
+    leafLight = null;
+    leafSprites.clear();
     if (width) redrawAllWood();
   });
 
@@ -1643,7 +1790,14 @@
     onPointerUp: finishStroke,
 
     setSettings(patch) {
+      const previousRoughness = settings.roughness;
       Object.assign(settings, patch);
+      settings.roughness = Number.isFinite(settings.roughness)
+        ? clamp(settings.roughness, 0, 2) : previousRoughness;
+      if (settings.roughness !== previousRoughness) {
+        leafSprites.clear();
+        redrawAllWood();
+      }
     },
 
     actions: {

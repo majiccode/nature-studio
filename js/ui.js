@@ -11,6 +11,7 @@
 
   const thicknessInput = document.getElementById('thickness');
   const organicInput = document.getElementById('organic');
+  const roughnessInput = document.getElementById('roughness');
   const barkSelect = document.getElementById('barkStyle');
   const foliageSelect = document.getElementById('foliagePalette');
 
@@ -71,6 +72,7 @@
     engine.setSettings({
       thickness: parseFloat(thicknessInput.value),
       organic: parseFloat(organicInput.value),
+      roughness: parseFloat(roughnessInput.value),
       bark: barkSelect.value,
       foliage: foliageSelect.value
     });
@@ -159,6 +161,7 @@
 
   bindRange(thicknessInput, document.getElementById('thicknessValue'));
   bindRange(organicInput, document.getElementById('organicValue'));
+  bindRange(roughnessInput, document.getElementById('roughnessValue'));
   bindSelect(barkSelect);
   bindSelect(foliageSelect);
 
