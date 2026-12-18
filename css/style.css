@@ -291,6 +291,8 @@ button {
 /* Toolbar ----------------------------------------------------------------- */
 
 #toolbar {
+  overflow-y: auto;
+  overflow-x: hidden;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -313,6 +315,7 @@ button {
 }
 
 .tool-btn {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   align-items: center;

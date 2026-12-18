@@ -3,9 +3,12 @@
   const layerConfig = [
     { name: 'bg', id: 'bgCanvas' },
     { name: 'cloud', id: 'cloudCanvas' },
+    { name: 'hill', id: 'hillCanvas' },
+    { name: 'water', id: 'waterCanvas' },
     { name: 'wood', id: 'woodCanvas' },
     { name: 'leaf', id: 'leafCanvas' },
-    { name: 'folliage', id: 'folliageCanvas' }
+    { name: 'folliage', id: 'folliageCanvas' },
+    { name: 'rock', id: 'rockCanvas' }
   ];
 
   const layers = {};
@@ -565,6 +568,11 @@
 
   function notifyLayer(name) {
     hdr?.markDirty(name);
+    emit('layerchange', name);
+  }
+
+  function renderHDR() {
+    hdr?.render(Object.fromEntries(Object.entries(layers).map(([name, layer]) => [name, layer.canvas])));
   }
 
   function resize() {
@@ -755,8 +763,9 @@
 
   function exportPNG(filename = 'painted-tree.png') {
     for (const tool of tools.values()) tool.tick?.(performance.now(), api);
+    emit('beforeexport');
     if (hdr && glCanvas) {
-      hdr.render({ cloud: layers.cloud.canvas, wood: layers.wood.canvas, leaf: layers.leaf.canvas, folliage: layers.folliage.canvas });
+      renderHDR();
     }
     renderView();
 
@@ -850,7 +859,7 @@
       tool.tick?.(time, api);
     }
     if (hdr) {
-      hdr.render({ cloud: layers.cloud.canvas, wood: layers.wood.canvas, leaf: layers.leaf.canvas, folliage: layers.folliage.canvas });
+      renderHDR();
     }
     renderView();
     requestAnimationFrame(frame);

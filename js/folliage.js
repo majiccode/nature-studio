@@ -96,7 +96,7 @@
   }
 
   function treeMasks() {
-    return ['wood', 'leaf'].map((name) => engine.layers[name].ctx.getImageData(
+    return ['wood', 'leaf', 'rock', 'water'].map((name) => engine.layers[name].ctx.getImageData(
       0, 0, ctx.canvas.width, ctx.canvas.height
     ).data);
   }

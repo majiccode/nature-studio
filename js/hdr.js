@@ -59,6 +59,9 @@ uniform float uGlowAmt;
 uniform float uStars;
 uniform sampler2D uWood;
 uniform sampler2D uCloud;
+uniform sampler2D uHill;
+uniform sampler2D uWater;
+uniform sampler2D uRock;
 uniform sampler2D uLeaf;
 uniform sampler2D uFolliage;
 
@@ -134,12 +137,18 @@ void main() {
   // Composite the 8-bit brush layers in linear light
   vec4 cloud = texture(uCloud, screenUv);
   color = mix(color, toLinear(cloud.rgb), cloud.a);
+  vec4 hill = texture(uHill, screenUv);
+  color = mix(color, toLinear(hill.rgb), hill.a);
+  vec4 water = texture(uWater, screenUv);
+  color = mix(color, toLinear(water.rgb), water.a);
   vec4 wood = texture(uWood, screenUv);
   color = mix(color, toLinear(wood.rgb), wood.a);
   vec4 leaf = texture(uLeaf, screenUv);
   color = mix(color, toLinear(leaf.rgb), leaf.a);
   vec4 folliage = texture(uFolliage, screenUv);
   color = mix(color, toLinear(folliage.rgb), folliage.a);
+  vec4 rock = texture(uRock, screenUv);
+  color = mix(color, toLinear(rock.rgb), rock.a);
 
   outColor = vec4(max(color, 0.0), 1.0);
 }`;
@@ -387,6 +396,9 @@ void main() {
       'uStars',
       'uWood',
       'uCloud',
+      'uHill',
+      'uWater',
+      'uRock',
       'uLeaf',
       'uFolliage'
     ]);
@@ -401,8 +413,8 @@ void main() {
     const effectU = uniforms(effectProg, ['uTex', 'uRes', 'uType', 'uParam', 'uSeed']);
 
     // Source layer textures (updated from the 2D canvases)
-    const layerTex = { cloud: null, wood: null, leaf: null, folliage: null };
-    const layerDirty = { cloud: true, wood: true, leaf: true, folliage: true };
+    const layerTex = { cloud: null, hill: null, water: null, wood: null, leaf: null, folliage: null, rock: null };
+    const layerDirty = Object.fromEntries(Object.keys(layerTex).map((key) => [key, true]));
 
     // Ordered post-effect stack (controlled by the Camera tool)
     const camera = {
@@ -507,12 +519,10 @@ void main() {
       };
 
       // Allocate the brush textures once; uploads use texSubImage2D
-      layerTex.cloud = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
-      layerTex.wood = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
-      layerTex.leaf = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
-      layerTex.folliage = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
-      layerDirty.wood = true;
-      layerDirty.leaf = true;
+      for (const key of Object.keys(layerTex)) {
+        layerTex[key] = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
+        layerDirty[key] = true;
+      }
     }
 
     function setSky(s, state) {
@@ -562,10 +572,9 @@ void main() {
     function render(sources) {
       if (!targets) return;
 
-      if (layerDirty.wood && sources.wood) uploadLayer('wood', sources.wood);
-      if (layerDirty.cloud && sources.cloud) uploadLayer('cloud', sources.cloud);
-      if (layerDirty.leaf && sources.leaf) uploadLayer('leaf', sources.leaf);
-      if (layerDirty.folliage && sources.folliage) uploadLayer('folliage', sources.folliage);
+      for (const key of Object.keys(layerTex)) {
+        if (layerDirty[key] && sources[key]) uploadLayer(key, sources[key]);
+      }
 
       gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.BLEND);
@@ -605,6 +614,15 @@ void main() {
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, layerTex.cloud);
       gl.uniform1i(sceneU.uCloud, 3);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, layerTex.hill);
+      gl.uniform1i(sceneU.uHill, 4);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, layerTex.water);
+      gl.uniform1i(sceneU.uWater, 5);
+      gl.activeTexture(gl.TEXTURE6);
+      gl.bindTexture(gl.TEXTURE_2D, layerTex.rock);
+      gl.uniform1i(sceneU.uRock, 6);
 
       gl.uniform2f(sceneU.uRes, width, height);
       gl.uniform1f(sceneU.uGroundFrac, groundFrac);

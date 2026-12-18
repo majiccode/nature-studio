@@ -98,6 +98,7 @@
     engine.setActiveTool(tool);
     setFolliagePanel(tool === 'folliage');
     setCloudPanel(tool === 'cloud');
+    window.NatureLandscapeUI?.select(tool);
     toolButtons.forEach((btn) => {
       const on = btn.dataset.tool === tool;
       btn.classList.toggle('active', on);
@@ -140,7 +141,9 @@
     btn.addEventListener('click', () => {
       const tool = btn.dataset.tool;
       if (engine.activeToolId === tool) {
-        if (tool === 'cloud') {
+        if (['hill', 'rock', 'water'].includes(tool)) {
+          window.NatureLandscapeUI?.toggle(tool);
+        } else if (tool === 'cloud') {
           setCloudPanel(!cloudPanelOpen);
         } else if (tool === 'folliage') {
           setFolliagePanel(!folliagePanelOpen);
@@ -176,6 +179,7 @@
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      window.NatureLandscapeUI?.select(null);
       setCloudPanel(false);
       setFolliagePanel(false);
       setPanel(false);
