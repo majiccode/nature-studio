@@ -1,0 +1,726 @@
+(() => {
+  function srgbToLinear(c) {
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+
+  function parseColor(color) {
+    if (!color) return [0, 0, 0, 1];
+    if (color[0] === '#') {
+      let hex = color.slice(1);
+      if (hex.length === 3) hex = hex.split('').map((c) => c + c).join('');
+      return [
+        parseInt(hex.slice(0, 2), 16),
+        parseInt(hex.slice(2, 4), 16),
+        parseInt(hex.slice(4, 6), 16),
+        1
+      ];
+    }
+    const match = color.match(/rgba?\(([^)]+)\)/i);
+    if (match) {
+      const parts = match[1].split(',').map((p) => parseFloat(p.trim()));
+      return [parts[0] || 0, parts[1] || 0, parts[2] || 0, parts[3] == null ? 1 : parts[3]];
+    }
+    return [0, 0, 0, 1];
+  }
+
+  function toLinear(color) {
+    const c = parseColor(color);
+    return {
+      rgb: [srgbToLinear(c[0] / 255), srgbToLinear(c[1] / 255), srgbToLinear(c[2] / 255)],
+      a: c[3]
+    };
+  }
+
+  const SCENE_VS = `#version 300 es
+layout(location = 0) in vec2 aPos;
+out vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+
+  const SCENE_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+
+uniform vec2 uRes;
+uniform float uGroundFrac;
+uniform vec3 uSky[4];
+uniform vec3 uGround[3];
+uniform vec3 uHaze;
+uniform float uHazeStrength;
+uniform float uHazeAmt;
+uniform vec3 uSunColor;
+uniform vec3 uGlowColor;
+uniform float uGlowAlpha;
+uniform vec4 uSun; // x, y, radius, intensity
+uniform float uGlowAmt;
+uniform float uStars;
+uniform sampler2D uWood;
+uniform sampler2D uLeaf;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+vec3 toLinear(vec3 c) {
+  return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+
+vec3 starField(vec2 px, float amt) {
+  vec2 p = px / 22.0;
+  vec2 cell = floor(p);
+  vec2 local = fract(p) - 0.5;
+  float h = hash21(cell);
+  vec2 off = vec2(hash21(cell + 3.17), hash21(cell + 9.41)) - 0.5;
+  float d = length(local - off * 0.55);
+  float star = step(0.86, h) * smoothstep(0.085, 0.0, d);
+  float bright = 0.45 + 0.55 * hash21(cell + 17.3);
+  return vec3(0.78, 0.86, 1.0) * star * bright * amt;
+}
+
+void main() {
+  vec2 screenUv = vec2(vUv.x, 1.0 - vUv.y);
+  vec2 px = screenUv * uRes;
+  float horizon = uGroundFrac * uRes.y;
+
+  vec2 sunPos = vec2(uSun.x * uRes.x, uSun.y * horizon);
+  float d = distance(px, sunPos);
+  float rPix = max(1.5, uSun.z * uRes.x);
+
+  // Sun / moon disc with soft edge and mild limb darkening, in HDR energy
+  float disc = smoothstep(rPix + 1.2, rPix - 1.2, d);
+  float limb = 1.0 - 0.35 * smoothstep(0.0, rPix, d);
+  float energy = pow(uSun.w, 2.0) * 6.5 + 0.25;
+  vec3 sunHDR = uSunColor * energy * disc * limb;
+
+  // Atmospheric halo (inverse-square core + exponential scattering)
+  float halo = 1.0 / (1.0 + pow(d / (uRes.x * 0.034), 2.0));
+  halo += 0.38 * exp(-d / (uRes.x * 0.13));
+  vec3 glowHDR = uGlowColor * uGlowAlpha * uGlowAmt * halo * (0.5 + uSun.w * 1.5);
+
+  vec3 color;
+
+  if (px.y <= horizon) {
+    float t = clamp(px.y / max(horizon, 1.0), 0.0, 1.0);
+    vec3 sky;
+    if (t < 0.45) sky = mix(uSky[0], uSky[1], t / 0.45);
+    else if (t < 0.78) sky = mix(uSky[1], uSky[2], (t - 0.45) / 0.33);
+    else sky = mix(uSky[2], uSky[3], (t - 0.78) / 0.22);
+    color = sky;
+
+    float hazeBand = smoothstep(0.42, 1.0, t) * (0.14 + uHazeAmt * 0.6 * uHazeStrength);
+    color = mix(color, uHaze, hazeBand);
+
+    color += starField(px, uStars) * smoothstep(1.0, 0.35, t);
+    color += sunHDR + glowHDR;
+  } else {
+    float g = clamp((px.y - horizon) / max(uRes.y - horizon, 1.0), 0.0, 1.0);
+    vec3 ground;
+    if (g < 0.2) ground = mix(uGround[0], uGround[1], g / 0.2);
+    else ground = mix(uGround[1], uGround[2], (g - 0.2) / 0.8);
+    color = ground;
+
+    float gh = (1.0 - smoothstep(0.0, 0.55, g)) * (0.14 + uHazeAmt * 0.42 * uHazeStrength);
+    color = mix(color, uHaze, gh);
+    color += glowHDR * 0.22 * (1.0 - smoothstep(0.0, 0.6, g));
+  }
+
+  // Composite the 8-bit brush layers in linear light
+  vec4 wood = texture(uWood, screenUv);
+  color = mix(color, toLinear(wood.rgb), wood.a);
+  vec4 leaf = texture(uLeaf, screenUv);
+  color = mix(color, toLinear(leaf.rgb), leaf.a);
+
+  outColor = vec4(max(color, 0.0), 1.0);
+}`;
+
+  const BRIGHT_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uScene;
+uniform vec2 uTexel;
+uniform float uThreshold;
+
+void main() {
+  vec3 c = texture(uScene, vUv + uTexel * vec2(-1.0, -1.0)).rgb;
+  c += texture(uScene, vUv + uTexel * vec2(1.0, -1.0)).rgb;
+  c += texture(uScene, vUv + uTexel * vec2(-1.0, 1.0)).rgb;
+  c += texture(uScene, vUv + uTexel * vec2(1.0, 1.0)).rgb;
+  c *= 0.25;
+
+  float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float knee = max(lum - uThreshold, 0.0);
+  float contrib = knee / max(lum, 1e-4);
+  outColor = vec4(c * contrib, 1.0);
+}`;
+
+  const BLUR_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uTex;
+uniform vec2 uDir;
+
+void main() {
+  vec3 sum = texture(uTex, vUv).rgb * 0.227027;
+  sum += texture(uTex, vUv + uDir * 1.384615).rgb * 0.316216;
+  sum += texture(uTex, vUv - uDir * 1.384615).rgb * 0.316216;
+  sum += texture(uTex, vUv + uDir * 3.230769).rgb * 0.070270;
+  sum += texture(uTex, vUv - uDir * 3.230769).rgb * 0.070270;
+  outColor = vec4(sum, 1.0);
+}`;
+
+  const FINAL_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uScene;
+uniform sampler2D uBloom;
+uniform float uExposure;
+uniform float uBloomStrength;
+
+vec3 aces(vec3 x) {
+  const float a = 2.51;
+  const float b = 0.03;
+  const float c = 2.43;
+  const float d = 0.59;
+  const float e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+vec3 linearToSrgb(vec3 c) {
+  return mix(
+    c * 12.92,
+    1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055,
+    step(vec3(0.0031308), c)
+  );
+}
+
+void main() {
+  vec3 scene = texture(uScene, vUv).rgb;
+  vec3 bloom = texture(uBloom, vUv).rgb;
+  vec3 color = scene + bloom * uBloomStrength;
+  color *= uExposure;
+  color = aces(color);
+  color = linearToSrgb(color);
+
+  float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+  color += dither;
+
+  outColor = vec4(color, 1.0);
+}`;
+
+  const EFFECT_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+
+uniform sampler2D uTex;
+uniform vec2 uRes;
+uniform int uType;
+uniform float uParam;
+uniform float uSeed;
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+  vec3 c = texture(uTex, vUv).rgb;
+  float p = clamp(uParam, 0.0, 1.0);
+
+  if (uType == 0) {
+    // Vignette
+    vec2 q = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
+    float maxD = length(vec2(0.5 * uRes.x / uRes.y, 0.5));
+    float d = length(q) / maxD;
+    c *= 1.0 - smoothstep(0.35, 1.0, d) * p * 0.95;
+  } else if (uType == 1) {
+    // Film grain: luma-weighted, a little stronger in the shadows
+    float n = hash12(gl_FragCoord.xy + uSeed * 37.0) - 0.5;
+    float lum = dot(c, vec3(0.299, 0.587, 0.114));
+    c += n * p * (0.24 - 0.12 * lum);
+  } else if (uType == 2) {
+    // Chromatic aberration: push red out, blue in
+    vec2 dir = vUv - 0.5;
+    float amt = p * 0.012;
+    float r = texture(uTex, vUv + dir * amt).r;
+    float b = texture(uTex, vUv - dir * amt).b;
+    c = vec3(r, c.g, b);
+  } else if (uType == 3) {
+    // Saturation
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float s = 0.35 + p * 1.9;
+    c = mix(vec3(lum), c, s);
+  } else if (uType == 4) {
+    // Contrast
+    float k = 0.4 + p * 1.8;
+    c = (c - 0.5) * k + 0.5;
+  } else if (uType == 5) {
+    // Warm grade with a cool shadow split
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c.r = c.r * (1.0 + 0.2 * p) + 0.025 * p;
+    c.g = c.g * (1.0 + 0.05 * p);
+    c.b = c.b * (1.0 - 0.18 * p);
+    c.b += (1.0 - lum) * 0.04 * p;
+  }
+
+  outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+  const EFFECT_TYPES = {
+    vignette: 0,
+    grain: 1,
+    chromatic: 2,
+    saturation: 3,
+    contrast: 4,
+    warm: 5
+  };
+
+  function compile(gl, type, src) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, src);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(shader);
+      gl.deleteShader(shader);
+      throw new Error('HDR shader compile failed: ' + log);
+    }
+    return shader;
+  }
+
+  function link(gl, vsSrc, fsSrc) {
+    const vs = compile(gl, gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl, gl.FRAGMENT_SHADER, fsSrc);
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      const log = gl.getProgramInfoLog(prog);
+      gl.deleteProgram(prog);
+      throw new Error('HDR program link failed: ' + log);
+    }
+    return prog;
+  }
+
+  function create(canvas) {
+    let gl;
+    try {
+      gl = canvas.getContext('webgl2', {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: true,
+        powerPreference: 'high-performance'
+      });
+    } catch (_) {
+      gl = null;
+    }
+    if (!gl) return null;
+
+    const floatExt =
+      gl.getExtension('EXT_color_buffer_float') ||
+      gl.getExtension('EXT_color_buffer_half_float');
+    if (!floatExt) return null;
+
+    let sceneProg, brightProg, blurProg, finalProg, effectProg;
+    try {
+      sceneProg = link(gl, SCENE_VS, SCENE_FS);
+      brightProg = link(gl, SCENE_VS, BRIGHT_FS);
+      blurProg = link(gl, SCENE_VS, BLUR_FS);
+      finalProg = link(gl, SCENE_VS, FINAL_FS);
+      effectProg = link(gl, SCENE_VS, EFFECT_FS);
+    } catch (err) {
+      console.warn(err);
+      return null;
+    }
+
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+      gl.STATIC_DRAW
+    );
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+
+    function uniforms(prog, names) {
+      const u = {};
+      for (const name of names) u[name] = gl.getUniformLocation(prog, name);
+      return u;
+    }
+
+    const sceneU = uniforms(sceneProg, [
+      'uRes',
+      'uGroundFrac',
+      'uSky[0]',
+      'uGround[0]',
+      'uHaze',
+      'uHazeStrength',
+      'uHazeAmt',
+      'uSunColor',
+      'uGlowColor',
+      'uGlowAlpha',
+      'uSun',
+      'uGlowAmt',
+      'uStars',
+      'uWood',
+      'uLeaf'
+    ]);
+    const brightU = uniforms(brightProg, ['uScene', 'uTexel', 'uThreshold']);
+    const blurU = uniforms(blurProg, ['uTex', 'uDir']);
+    const finalU = uniforms(finalProg, [
+      'uScene',
+      'uBloom',
+      'uExposure',
+      'uBloomStrength'
+    ]);
+    const effectU = uniforms(effectProg, ['uTex', 'uRes', 'uType', 'uParam', 'uSeed']);
+
+    // Source layer textures (updated from the 2D canvases)
+    const layerTex = { wood: null, leaf: null };
+    const layerDirty = { wood: true, leaf: true };
+
+    // Ordered post-effect stack (controlled by the Camera tool)
+    const camera = {
+      bypass: false,
+      effects: [
+        { id: 'vignette', param: 0.22, enabled: true },
+        { id: 'grain', param: 0.1, enabled: true }
+      ]
+    };
+
+    let width = 0;
+    let height = 0;
+    let groundFrac = 0.86;
+
+    // Render targets
+    let targets = null;
+
+    let skyData = null;
+
+    function makeTexture(w, h, internalFormat, format, type) {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        internalFormat,
+        w,
+        h,
+        0,
+        format,
+        type,
+        null
+      );
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return tex;
+    }
+
+    function makeTarget(w, h) {
+      const tex = makeTexture(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        tex,
+        0
+      );
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return { tex, fbo };
+    }
+
+    function destroyTargets() {
+      if (!targets) return;
+      for (const t of [
+        targets.scene,
+        targets.bloomA,
+        targets.bloomB,
+        targets.postA,
+        targets.postB
+      ]) {
+        gl.deleteTexture(t.tex);
+        gl.deleteFramebuffer(t.fbo);
+      }
+      targets = null;
+    }
+
+    function destroyLayerTextures() {
+      for (const key of ['wood', 'leaf']) {
+        if (layerTex[key]) {
+          gl.deleteTexture(layerTex[key]);
+          layerTex[key] = null;
+        }
+        layerDirty[key] = true;
+      }
+    }
+
+    function resize(w, h, groundYValue) {
+      width = Math.max(1, w | 0);
+      height = Math.max(1, h | 0);
+      if (groundYValue != null) groundFrac = groundYValue / height;
+
+      canvas.width = width;
+      canvas.height = height;
+
+      destroyTargets();
+      destroyLayerTextures();
+
+      const bw = Math.max(1, Math.floor(width / 4));
+      const bh = Math.max(1, Math.floor(height / 4));
+      targets = {
+        bw,
+        bh,
+        scene: makeTarget(width, height),
+        bloomA: makeTarget(bw, bh),
+        bloomB: makeTarget(bw, bh),
+        postA: makeTarget(width, height),
+        postB: makeTarget(width, height)
+      };
+
+      // Allocate the brush textures once; uploads use texSubImage2D
+      layerTex.wood = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
+      layerTex.leaf = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
+      layerDirty.wood = true;
+      layerDirty.leaf = true;
+    }
+
+    function setSky(s, state) {
+      if (!s) return;
+      const st = state || { haze: 0.35, glow: 0.6, exposure: 1 };
+      const glowParsed = parseColor(s.sun.glow);
+      const haze = toLinear(s.hazeColor);
+      skyData = {
+        sky: s.sky.map((c) => toLinear(c).rgb),
+        ground: s.ground.map((c) => toLinear(c).rgb),
+        haze: haze.rgb,
+        hazeStrength: s.hazeStrength,
+        hazeAmt: st.haze != null ? st.haze : 0.35,
+        sunColor: toLinear(s.sun.color).rgb,
+        glowColor: toLinear(s.sun.glow).rgb,
+        glowAlpha: glowParsed[3],
+        sun: [s.sun.x, s.sun.y, s.sun.radius, s.sun.intensity],
+        glowAmt: st.glow != null ? st.glow : 0.6,
+        stars: s.stars,
+        exposure: st.exposure != null ? st.exposure : 1.0
+      };
+    }
+
+    function uploadLayer(name, source) {
+      if (!source || !layerTex[name]) return;
+      gl.bindTexture(gl.TEXTURE_2D, layerTex[name]);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        0,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        source
+      );
+      layerDirty[name] = false;
+    }
+
+    function drawQuad() {
+      gl.bindVertexArray(vao);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.bindVertexArray(null);
+    }
+
+    function render(sources) {
+      if (!targets) return;
+
+      if (layerDirty.wood && sources.wood) uploadLayer('wood', sources.wood);
+      if (layerDirty.leaf && sources.leaf) uploadLayer('leaf', sources.leaf);
+
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.CULL_FACE);
+
+      // --- 1. Scene pass into HDR float buffer ---
+      gl.bindFramebuffer(gl.FRAMEBUFFER, targets.scene.fbo);
+      gl.viewport(0, 0, width, height);
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+
+      const sd = skyData || {
+        sky: [[0.2, 0.35, 0.55], [0.4, 0.55, 0.7], [0.7, 0.8, 0.85], [0.9, 0.92, 0.9]],
+        ground: [[0.05, 0.04, 0.03], [0.03, 0.025, 0.02], [0.01, 0.01, 0.01]],
+        haze: [0.6, 0.7, 0.8],
+        hazeStrength: 0.4,
+        hazeAmt: 0.35,
+        sunColor: [1, 0.95, 0.85],
+        glowColor: [1, 0.9, 0.75],
+        glowAlpha: 0.5,
+        sun: [0.5, 0.2, 0.03, 0.85],
+        glowAmt: 0.6,
+        stars: 0,
+        exposure: 1
+      };
+
+      gl.useProgram(sceneProg);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, layerTex.wood);
+      gl.uniform1i(sceneU.uWood, 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, layerTex.leaf);
+      gl.uniform1i(sceneU.uLeaf, 1);
+
+      gl.uniform2f(sceneU.uRes, width, height);
+      gl.uniform1f(sceneU.uGroundFrac, groundFrac);
+      gl.uniform3fv(sceneU['uSky[0]'], new Float32Array(sd.sky.flat()));
+      gl.uniform3fv(sceneU['uGround[0]'], new Float32Array(sd.ground.flat()));
+      gl.uniform3fv(sceneU.uHaze, sd.haze);
+      gl.uniform1f(sceneU.uHazeStrength, sd.hazeStrength);
+      gl.uniform1f(sceneU.uHazeAmt, sd.hazeAmt);
+      gl.uniform3fv(sceneU.uSunColor, sd.sunColor);
+      gl.uniform3fv(sceneU.uGlowColor, sd.glowColor);
+      gl.uniform1f(sceneU.uGlowAlpha, sd.glowAlpha);
+      gl.uniform4fv(sceneU.uSun, sd.sun);
+      gl.uniform1f(sceneU.uGlowAmt, sd.glowAmt);
+      gl.uniform1f(sceneU.uStars, sd.stars);
+      drawQuad();
+
+      // --- 2. Bright pass + separable Gaussian bloom at 1/4 res ---
+      const bw = targets.bw;
+      const bh = targets.bh;
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, targets.bloomA.fbo);
+      gl.viewport(0, 0, bw, bh);
+      gl.useProgram(brightProg);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, targets.scene.tex);
+      gl.uniform1i(brightU.uScene, 0);
+      gl.uniform2f(brightU.uTexel, 1 / width, 1 / height);
+      gl.uniform1f(brightU.uThreshold, 1.05);
+      drawQuad();
+
+      gl.useProgram(blurProg);
+      gl.uniform1i(blurU.uTex, 0);
+      const blurPass = (src, dst, dx, dy, spread) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+        gl.viewport(0, 0, bw, bh);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, src.tex);
+        gl.uniform2f(blurU.uDir, (dx * spread) / bw, (dy * spread) / bh);
+        drawQuad();
+      };
+
+      // Two blur iterations for a wide, smooth bloom
+      blurPass(targets.bloomA, targets.bloomB, 1, 0, 1.0);
+      blurPass(targets.bloomB, targets.bloomA, 0, 1, 1.0);
+      blurPass(targets.bloomA, targets.bloomB, 1, 0, 2.2);
+      blurPass(targets.bloomB, targets.bloomA, 0, 1, 2.2);
+
+      // --- 3. Base display pass: bloom + exposure + ACES + sRGB gamma ---
+      const renderBase = (targetFbo) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
+        gl.viewport(0, 0, width, height);
+        gl.useProgram(finalProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, targets.scene.tex);
+        gl.uniform1i(finalU.uScene, 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, targets.bloomA.tex);
+        gl.uniform1i(finalU.uBloom, 1);
+        gl.uniform1f(finalU.uExposure, sd.exposure);
+        gl.uniform1f(finalU.uBloomStrength, 0.4);
+        drawQuad();
+      };
+
+      // --- 4. Ordered post-effect chain ---
+      const renderEffect = (srcTex, targetFbo, effect) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
+        gl.viewport(0, 0, width, height);
+        gl.useProgram(effectProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, srcTex);
+        gl.uniform1i(effectU.uTex, 0);
+        gl.uniform2f(effectU.uRes, width, height);
+        gl.uniform1i(effectU.uType, EFFECT_TYPES[effect.id]);
+        gl.uniform1f(effectU.uParam, effect.param);
+        gl.uniform1f(effectU.uSeed, (performance.now() * 0.001) % 1000);
+        drawQuad();
+      };
+
+      const activeEffects = camera.bypass
+        ? []
+        : camera.effects.filter(
+            (e) => e.enabled && EFFECT_TYPES[e.id] != null
+          );
+
+      if (activeEffects.length === 0) {
+        renderBase(null);
+      } else {
+        renderBase(targets.postA.fbo);
+        let src = targets.postA;
+        for (let i = 0; i < activeEffects.length; i++) {
+          const last = i === activeEffects.length - 1;
+          if (last) {
+            renderEffect(src.tex, null, activeEffects[i]);
+          } else {
+            const dst = src === targets.postA ? targets.postB : targets.postA;
+            renderEffect(src.tex, dst.fbo, activeEffects[i]);
+            src = dst;
+          }
+        }
+      }
+
+      gl.flush();
+    }
+
+    function markDirty(name) {
+      if (name === 'wood' || name === 'leaf') layerDirty[name] = true;
+    }
+
+    function setCamera(config) {
+      if (!config) return;
+      if (config.bypass != null) camera.bypass = Boolean(config.bypass);
+      if (Array.isArray(config.effects)) {
+        camera.effects = config.effects.map((e) => ({
+          id: e.id,
+          param: e.param == null ? 0.5 : e.param,
+          enabled: e.enabled !== false
+        }));
+      }
+    }
+
+    return {
+      resize,
+      setSky,
+      setCamera,
+      render,
+      markDirty,
+      get width() {
+        return width;
+      },
+      get height() {
+        return height;
+      }
+    };
+  }
+
+  window.NatureHDR = { create };
+})();

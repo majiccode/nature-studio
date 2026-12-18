@@ -32,33 +32,122 @@
   let attachedClusters = [];
   let windForce = 0;
   let windPhase = 0;
+  let leafLayerHasContent = false;
 
+  // Palettes sampled from real bark: a full tonal range (deep shadow -> rim)
+  // plus moss and a texture type so each species reads distinctly.
   const BARK_PALETTES = {
     oak: {
-      base: '#4a3525',
-      shadow: '#2b1d12',
-      highlight: '#6e523b',
-      grain: '#1e130b'
+      type: 'fissured',
+      deepShadow: '#1a1109',
+      shadow: '#2e2015',
+      base: '#4a3826',
+      midtone: '#5c4630',
+      highlight: '#7a5f42',
+      rim: '#9a7d5a',
+      grain: '#1c130b',
+      moss: '#4a5a2a'
     },
     birch: {
-      base: '#d8d4cc',
-      shadow: '#9e9990',
-      highlight: '#f2efe9',
-      grain: '#332f2c'
+      type: 'birch',
+      deepShadow: '#7c776e',
+      shadow: '#a8a39a',
+      base: '#d6d2c8',
+      midtone: '#e2ded4',
+      highlight: '#f4f1ea',
+      rim: '#ffffff',
+      grain: '#2a2622',
+      moss: '#6a7a3a'
     },
     redwood: {
-      base: '#5c2c1d',
-      shadow: '#36170e',
-      highlight: '#85432e',
-      grain: '#240d07'
+      type: 'fissured',
+      deepShadow: '#20100a',
+      shadow: '#3a1a10',
+      base: '#5e2e1e',
+      midtone: '#74392a',
+      highlight: '#8f4a33',
+      rim: '#b06a4a',
+      grain: '#2a0f08',
+      moss: '#4a5a2a'
     },
     dark: {
-      base: '#302b29',
-      shadow: '#191615',
-      highlight: '#4d4642',
-      grain: '#0f0d0c'
+      type: 'fissured',
+      deepShadow: '#0d0b0a',
+      shadow: '#1c1815',
+      base: '#332d29',
+      midtone: '#443c36',
+      highlight: '#5c524a',
+      rim: '#786c62',
+      grain: '#0a0807',
+      moss: '#3a4a2a'
+    },
+    pine: {
+      type: 'fissured',
+      deepShadow: '#241810',
+      shadow: '#33241a',
+      base: '#5a4433',
+      midtone: '#6a5140',
+      highlight: '#7a5f45',
+      rim: '#96785a',
+      grain: '#1e130c',
+      moss: '#3f5230'
+    },
+    willow: {
+      type: 'fissured',
+      deepShadow: '#2a2218',
+      shadow: '#3f3527',
+      base: '#6a5a44',
+      midtone: '#7a6a52',
+      highlight: '#8a785c',
+      rim: '#a8946e',
+      grain: '#2a2218',
+      moss: '#56603a'
     }
   };
+
+  // Deterministic PRNG so bark texture is stable across redraws.
+  function mulberry32(a) {
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function currentLight() {
+    if (engine.getLighting) return engine.getLighting();
+    return {
+      dirX: 0.4,
+      dirY: 0.8,
+      intensity: 0.8,
+      lightColor: '#fff4d6',
+      shadowColor: '#151515',
+      ambient: '#5a5a5a'
+    };
+  }
+
+  // Find the closest existing limb node to a branch start point. The reach
+  // grows with the node radius so clicking anywhere on a trunk's edge attaches.
+  function findJunction(pt) {
+    let best = null;
+    const consider = (node, branch) => {
+      const d = Math.hypot(pt.x - node.x, pt.y - node.y);
+      const reach = node.r + 16;
+      if (d > reach) return;
+      const score = d - node.r;
+      if (!best || score < best.score) best = { node, branch, score };
+    };
+
+    for (const b of branches) {
+      for (const n of b.nodes) consider(n, b);
+      for (const twig of b.subTwigs) {
+        for (const n of twig.nodes) consider(n, b);
+      }
+    }
+    return best;
+  }
 
   const LEAF_PALETTES = {
     summer: ['#2d5a27', '#3a7532', '#4c9141', '#6ab04c', '#8bc34a', '#1e421a'],
@@ -106,9 +195,8 @@
 
     const scale = settings.thickness;
     const wiggle = settings.organic;
-    const palette = BARK_PALETTES[settings.bark];
+    let palette = BARK_PALETTES[settings.bark];
 
-    // Determine start thickness based on proximity to ground or existing thicker limbs
     const startPt = resampled[0];
     const endPt = resampled[resampled.length - 1];
 
@@ -116,12 +204,31 @@
     const groundProximityStart = Math.max(0.15, Math.min(1.25, (startPt.y / groundY)));
     const groundProximityEnd = Math.max(0.08, Math.min(1.0, (endPt.y / groundY)));
 
-    let baseRadius = Math.pow(groundProximityStart, 1.8) * 26 * scale;
-    let tipRadius = Math.max(1.2, Math.pow(groundProximityEnd, 2.2) * 8 * scale);
+    // If the stroke starts on an existing limb, snap to it, inherit its bark
+    // palette and match its width so the join reads as one continuous tree.
+    const junction = findJunction(startPt);
+    let baseRadius;
+    let tipRadius;
+    let rootFlareEnabled = false;
+
+    if (junction) {
+      const node = junction.node;
+      startPt.x = node.x;
+      startPt.y = node.y;
+      resampled[0] = startPt;
+      baseRadius = Math.max(1.4, node.r * 0.98);
+      // Match the parent width at the join, then taper to a believable tip
+      tipRadius = Math.max(1.1, Math.min(baseRadius * 0.22, 4.5 * scale));
+      palette = junction.branch.palette;
+    } else {
+      baseRadius = Math.pow(groundProximityStart, 1.8) * 26 * scale;
+      tipRadius = Math.max(1.2, Math.pow(groundProximityEnd, 2.2) * 8 * scale);
+      rootFlareEnabled = groundProximityStart > 0.88;
+    }
 
     // Ensure taper from base to tip
     if (tipRadius > baseRadius * 0.65) {
-      tipRadius = Math.max(1.2, baseRadius * 0.35);
+      tipRadius = Math.max(1.1, baseRadius * 0.32);
     }
 
     // Apply organic wood grain curvature (low-frequency noise walk)
@@ -134,7 +241,7 @@
       const pt = resampled[i];
 
       // Taper profile (thicker flare at the very base if near ground)
-      const rootFlare = (groundProximityStart > 0.88 && t < 0.18)
+      const rootFlare = (rootFlareEnabled && t < 0.18)
         ? Math.pow((0.18 - t) / 0.18, 2) * 10 * scale
         : 0;
 
@@ -192,29 +299,198 @@
           cx += Math.cos(curAng) * (twigLen / steps);
           cy += Math.sin(curAng) * (twigLen / steps);
         }
-        subTwigs.push(twigPts);
+        subTwigs.push({
+          nodes: twigPts,
+          seed: (Math.random() * 1e9) | 0
+        });
       }
     }
 
     return {
       nodes,
       subTwigs,
-      palette
+      palette,
+      seed: (Math.random() * 1e9) | 0,
+      junction
     };
   }
 
   function renderBranch(ctx, branch) {
-    drawTaperedLimb(ctx, branch.nodes, branch.palette, true);
+    drawTaperedLimb(ctx, branch.nodes, branch.palette, {
+      drawBarkTexture: true,
+      baseMoss: true,
+      seed: branch.seed,
+      junction: branch.junction
+    });
     for (const twig of branch.subTwigs) {
-      drawTaperedLimb(ctx, twig, branch.palette, false);
+      drawTaperedLimb(ctx, twig.nodes, branch.palette, {
+        drawBarkTexture: false,
+        seed: twig.seed
+      });
     }
   }
 
-  function drawTaperedLimb(ctx, nodes, palette, drawBarkTexture) {
+  function strokeSide(ctx, side) {
+    ctx.beginPath();
+    ctx.moveTo(side[0].x, side[0].y);
+    for (let i = 1; i < side.length; i++) {
+      ctx.lineTo(side[i].x, side[i].y);
+    }
+    ctx.stroke();
+  }
+
+  function drawFissures(ctx, nodes, perps, rng, deepCol, rimCol) {
+    const maxR = nodes[0].r;
+    const ridges = Math.min(18, Math.max(3, Math.floor(maxR / 2.2)));
+
+    for (let r = 0; r < ridges; r++) {
+      const off = ((r + 0.5) / ridges) * 1.7 - 0.85;
+      const phase = rng() * Math.PI * 2;
+      const wobble = 0.05 + rng() * 0.12;
+      const lw = Math.max(0.5, maxR * 0.045 * (0.6 + rng()));
+
+      ctx.strokeStyle = deepCol;
+      ctx.globalAlpha = 0.16 + rng() * 0.3;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      let started = false;
+
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const p = perps[i];
+        const t = i / (nodes.length - 1);
+        const lateral = off + Math.sin(t * 6.283 + phase) * wobble;
+        const gx = n.x + p.x * lateral * n.r;
+        const gy = n.y + p.y * lateral * n.r;
+
+        if (rng() < 0.08) {
+          started = false;
+          continue;
+        }
+        if (!started) {
+          ctx.moveTo(gx, gy);
+          started = true;
+        } else {
+          ctx.lineTo(gx, gy);
+        }
+      }
+      ctx.stroke();
+
+      // Raised bark catches a little light on the lit side of each fissure
+      if (rng() < 0.6) {
+        ctx.strokeStyle = rimCol;
+        ctx.globalAlpha = 0.08 + rng() * 0.1;
+        ctx.lineWidth = Math.max(0.4, lw * 0.7);
+        ctx.beginPath();
+        started = false;
+
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          const p = perps[i];
+          const t = i / (nodes.length - 1);
+          const lateral = off + 0.06 + Math.sin(t * 6.283 + phase) * wobble;
+          const gx = n.x + p.x * lateral * n.r;
+          const gy = n.y + p.y * lateral * n.r;
+
+          if (!started) {
+            ctx.moveTo(gx, gy);
+            started = true;
+          } else {
+            ctx.lineTo(gx, gy);
+          }
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawLenticels(ctx, nodes, perps, palette, rng) {
+    const count = Math.floor(nodes.length * 0.7);
+    for (let k = 0; k < count; k++) {
+      const idx = Math.floor(rng() * nodes.length);
+      const n = nodes[idx];
+      const p = perps[idx];
+      if (n.r < 2.2) continue;
+
+      const lateral = (rng() * 2 - 1) * 0.82;
+      const cx = n.x + p.x * lateral * n.r;
+      const cy = n.y + p.y * lateral * n.r;
+      const len = Math.max(2, n.r * (0.18 + rng() * 0.4));
+      const ang = Math.atan2(p.y, p.x);
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(ang);
+      ctx.globalAlpha = 0.22 + rng() * 0.34;
+      ctx.fillStyle = palette.grain;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, len, len * 0.26, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawSpeckle(ctx, nodes, perps, rng, deepCol, rimCol) {
+    const maxR = nodes[0].r;
+    const count = Math.floor(maxR * 1.6);
+    for (let i = 0; i < count; i++) {
+      const idx = Math.floor(rng() * nodes.length);
+      const n = nodes[idx];
+      const p = perps[idx];
+      const lateral = (rng() * 2 - 1) * 0.92;
+      const x = n.x + p.x * lateral * n.r + (rng() - 0.5) * 2;
+      const y = n.y + p.y * lateral * n.r + (rng() - 0.5) * 2;
+      const s = 0.6 + rng() * 1.6;
+
+      ctx.globalAlpha = 0.06 + rng() * 0.14;
+      ctx.fillStyle = rng() < 0.55 ? deepCol : rimCol;
+      ctx.fillRect(x, y, s, s);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawMoss(ctx, nodes, perps, palette, rng) {
+    const limit = Math.max(2, Math.floor(nodes.length * 0.3));
+    for (let i = 0; i < 12; i++) {
+      const idx = Math.floor(rng() * limit);
+      const n = nodes[idx];
+      const p = perps[idx];
+      const lateral = (rng() * 2 - 1) * 0.75;
+      const x = n.x + p.x * lateral * n.r;
+      const y = n.y + p.y * lateral * n.r;
+      const rad = 2 + rng() * 6;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+      g.addColorStop(0, engine.withAlpha(palette.moss, 0.28 + rng() * 0.2));
+      g.addColorStop(1, engine.withAlpha(palette.moss, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawTaperedLimb(ctx, nodes, palette, opts = {}) {
     if (nodes.length < 2) return;
+
+    const rng = mulberry32(opts.seed == null ? 1 : opts.seed);
+    const light = currentLight();
+    const litX = -light.dirX;
+    const litY = -light.dirY;
+    const intensity = light.intensity == null ? 0.8 : light.intensity;
+    const mix = engine.mixColor;
+
+    const rimCol = mix(palette.rim || palette.highlight, light.lightColor, 0.55 * intensity);
+    const hiCol = mix(palette.highlight, light.lightColor, 0.35 * intensity);
+    const midCol = mix(palette.midtone || palette.base, light.ambient, 0.1);
+    const baseCol = mix(palette.base, light.ambient, 0.08);
+    const shadeCol = mix(palette.shadow, light.shadowColor, 0.5);
+    const deepCol = mix(palette.deepShadow || palette.shadow, light.shadowColor, 0.65);
 
     const leftSide = [];
     const rightSide = [];
+    const perps = [];
 
     for (let i = 0; i < nodes.length; i++) {
       const curr = nodes[i];
@@ -223,15 +499,12 @@
 
       const ang = Math.atan2(next.y - prev.y, next.x - prev.x);
       const perp = ang + Math.PI / 2;
+      const px = Math.cos(perp);
+      const py = Math.sin(perp);
 
-      leftSide.push({
-        x: curr.x + Math.cos(perp) * curr.r,
-        y: curr.y + Math.sin(perp) * curr.r
-      });
-      rightSide.push({
-        x: curr.x - Math.cos(perp) * curr.r,
-        y: curr.y - Math.sin(perp) * curr.r
-      });
+      perps.push({ x: px, y: py });
+      leftSide.push({ x: curr.x + px * curr.r, y: curr.y + py * curr.r });
+      rightSide.push({ x: curr.x - px * curr.r, y: curr.y - py * curr.r });
     }
 
     // Build closed polygon path
@@ -245,28 +518,38 @@
     }
     ctx.closePath();
 
-    // Base fill
-    ctx.fillStyle = palette.base;
+    ctx.fillStyle = baseCol;
     ctx.fill();
 
-    // Directional lighting & bark texture clipped inside limb
+    // Shading and texture are clipped to the limb silhouette
     ctx.save();
     ctx.clip();
 
-    // Sunlit highlight on left/top edge and shadow on right/bottom
+    // Cylindrical cross-section shading driven by the current sun direction
     for (let i = 0; i < nodes.length - 1; i++) {
       const n1 = nodes[i];
       const n2 = nodes[i + 1];
+      const mx = (n1.x + n2.x) / 2;
+      const my = (n1.y + n2.y) / 2;
+      const r = (n1.r + n2.r) / 2;
+      const p = perps[i];
+      const dot = p.x * litX + p.y * litY;
+      const lpx = dot >= 0 ? p.x : -p.x;
+      const lpy = dot >= 0 ? p.y : -p.y;
+
       const grad = ctx.createLinearGradient(
-        leftSide[i].x, leftSide[i].y,
-        rightSide[i].x, rightSide[i].y
+        mx + lpx * r, my + lpy * r,
+        mx - lpx * r, my - lpy * r
       );
-      grad.addColorStop(0, palette.highlight);
-      grad.addColorStop(0.45, palette.base);
-      grad.addColorStop(1, palette.shadow);
+      grad.addColorStop(0, rimCol);
+      grad.addColorStop(0.14, hiCol);
+      grad.addColorStop(0.38, midCol);
+      grad.addColorStop(0.6, baseCol);
+      grad.addColorStop(0.85, shadeCol);
+      grad.addColorStop(1, deepCol);
 
       ctx.strokeStyle = grad;
-      ctx.lineWidth = Math.max(n1.r, n2.r) * 2.2;
+      ctx.lineWidth = Math.max(n1.r, n2.r) * 2.05;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(n1.x, n1.y);
@@ -274,42 +557,37 @@
       ctx.stroke();
     }
 
-    // Bark grain ridges
-    if (drawBarkTexture && nodes[0].r > 3.5) {
-      ctx.strokeStyle = palette.grain;
-      ctx.globalAlpha = 0.35;
+    // Ambient occlusion on the shadow edge, rim light on the lit edge
+    let avgDot = 0;
+    for (const p of perps) avgDot += p.x * litX + p.y * litY;
+    const litSide = avgDot >= 0 ? leftSide : rightSide;
+    const shadowSide = avgDot >= 0 ? rightSide : leftSide;
+    const maxR = Math.max(nodes[0].r, nodes[nodes.length - 1].r);
 
-      const ridges = Math.min(10, Math.floor(nodes[0].r * 0.6));
-      for (let r = 0; r < ridges; r++) {
-        const offsetRatio = ((r + 0.5) / ridges) * 1.6 - 0.8;
-        ctx.lineWidth = Math.max(0.6, nodes[0].r * 0.06);
-        ctx.beginPath();
-        let started = false;
+    ctx.strokeStyle = deepCol;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = Math.max(0.8, maxR * 0.07);
+    strokeSide(ctx, shadowSide);
 
-        for (let i = 0; i < nodes.length; i++) {
-          if (Math.random() < 0.18) {
-            started = false;
-            continue;
-          }
-          const curr = nodes[i];
-          const prev = nodes[Math.max(0, i - 1)];
-          const next = nodes[Math.min(nodes.length - 1, i + 1)];
-          const perp = Math.atan2(next.y - prev.y, next.x - prev.x) + Math.PI / 2;
+    ctx.strokeStyle = rimCol;
+    ctx.globalAlpha = 0.3;
+    ctx.lineWidth = Math.max(0.7, maxR * 0.05);
+    strokeSide(ctx, litSide);
+    ctx.globalAlpha = 1;
 
-          const jitter = (Math.random() - 0.5) * curr.r * 0.18;
-          const gx = curr.x + Math.cos(perp) * (curr.r * offsetRatio + jitter);
-          const gy = curr.y + Math.sin(perp) * (curr.r * offsetRatio + jitter);
-
-          if (!started) {
-            ctx.moveTo(gx, gy);
-            started = true;
-          } else {
-            ctx.lineTo(gx, gy);
-          }
-        }
-        ctx.stroke();
+    // Species-specific bark texture
+    if (opts.drawBarkTexture && maxR > 3.2) {
+      if (palette.type === 'birch') {
+        drawLenticels(ctx, nodes, perps, palette, rng);
+      } else {
+        drawFissures(ctx, nodes, perps, rng, deepCol, rimCol);
       }
-      ctx.globalAlpha = 1.0;
+      drawSpeckle(ctx, nodes, perps, rng, deepCol, rimCol);
+    }
+
+    // Moss gathering around the base of ground-rooted trunks
+    if (opts.baseMoss && palette.moss && nodes[0].y > groundY - 45) {
+      drawMoss(ctx, nodes, perps, palette, rng);
     }
 
     ctx.restore();
@@ -334,7 +612,7 @@
     for (const b of branches) {
       for (const n of b.nodes) registerNode(n);
       for (const twig of b.subTwigs) {
-        for (const tn of twig) registerNode(tn);
+        for (const tn of twig.nodes) registerNode(tn);
       }
     }
   }
@@ -345,6 +623,7 @@
       renderBranch(woodCtx, b);
     }
     rebuildTwigSpatialIndex();
+    engine.notifyLayer?.('wood');
   }
 
   // Interactive stroke preview
@@ -363,6 +642,7 @@
     }
     woodCtx.stroke();
     woodCtx.restore();
+    engine.notifyLayer?.('wood');
   }
 
   // Pointer handlers, called by the engine for the active brush
@@ -504,6 +784,7 @@
   function updateAndRenderLeaves() {
     if (!width || !height) return;
     leafCtx.clearRect(0, 0, width, height);
+    let drewSomething = false;
 
     // Gentle ambient breeze + optional wind gusts
     windPhase += 0.025;
@@ -516,6 +797,7 @@
       const swayY = Math.cos(windPhase * 1.1 + cluster.phase) * 0.8 * cluster.stiffness;
 
       for (const l of cluster.leaves) {
+        drewSomething = true;
         drawTriangleLeaf(
           leafCtx,
           cluster.x + l.dx + swayX,
@@ -559,8 +841,14 @@
         }
       }
 
+      drewSomething = true;
       drawTriangleLeaf(leafCtx, leaf.x, leaf.y, leaf.size, leaf.angle, leaf.color);
     }
+
+    if (drewSomething || leafLayerHasContent) {
+      engine.notifyLayer?.('leaf');
+    }
+    leafLayerHasContent = drewSomething;
   }
 
   // Engine actions, exposed to the UI layer
@@ -648,6 +936,11 @@
     }
     redrawAllWood();
   }
+
+  // Re-light the wood whenever the sky conditions change
+  engine.on?.('skychange', () => {
+    if (width) redrawAllWood();
+  });
 
   engine.registerTool('tree', {
     label: 'Tree',

@@ -14,7 +14,29 @@
   const barkSelect = document.getElementById('barkStyle');
   const foliageSelect = document.getElementById('foliagePalette');
 
+  const skyPanel = document.getElementById('skyPanel');
+  const closeSkyPanelBtn = document.getElementById('closeSkyPanel');
+  const timeOfDayInput = document.getElementById('timeOfDay');
+  const timeOfDayValue = document.getElementById('timeOfDayValue');
+  const hazeInput = document.getElementById('haze');
+  const hazeValue = document.getElementById('hazeValue');
+  const glowInput = document.getElementById('glow');
+  const glowValue = document.getElementById('glowValue');
+  const exposureInput = document.getElementById('exposure');
+  const exposureValue = document.getElementById('exposureValue');
+  const skyPresets = document.getElementById('skyPresets');
+  const skySwatches = document.getElementById('skySwatches');
+
+  const cameraPanel = document.getElementById('cameraPanel');
+  const closeCameraPanelBtn = document.getElementById('closeCameraPanel');
+  const cameraBypassInput = document.getElementById('cameraBypass');
+  const effectList = document.getElementById('effectList');
+  const effectAddSelect = document.getElementById('effectAddSelect');
+  const effectAddBtn = document.getElementById('effectAddBtn');
+
   let panelOpen = false;
+  let skyPanelOpen = false;
+  let cameraPanelOpen = false;
 
   function setPanel(open) {
     panelOpen = Boolean(open);
@@ -22,10 +44,24 @@
     panel.setAttribute('aria-hidden', String(!panelOpen));
   }
 
+  function setSkyPanel(open) {
+    skyPanelOpen = Boolean(open);
+    skyPanel.classList.toggle('open', skyPanelOpen);
+    skyPanel.setAttribute('aria-hidden', String(!skyPanelOpen));
+  }
+
+  function setCameraPanel(open) {
+    cameraPanelOpen = Boolean(open);
+    cameraPanel.classList.toggle('open', cameraPanelOpen);
+    cameraPanel.setAttribute('aria-hidden', String(!cameraPanelOpen));
+  }
+
   function updateStatus() {
     const tool = engine.activeTool;
     statusEl.classList.toggle('idle', !tool);
-    statusText.textContent = tool ? `${tool.label} brush active` : 'Idle';
+    statusText.textContent = tool
+      ? `${tool.label} ${tool.nonBrush ? 'active' : 'brush active'}`
+      : 'Idle';
     hint.textContent = tool
       ? tool.hint
       : 'Select the Tree brush on the left to begin';
@@ -47,8 +83,26 @@
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-pressed', String(on));
     });
-    if (tool) applySettings();
-    setPanel(Boolean(tool));
+
+    if (tool === 'tree') {
+      applySettings();
+      setPanel(true);
+      setSkyPanel(false);
+      setCameraPanel(false);
+    } else if (tool === 'sky') {
+      setPanel(false);
+      setSkyPanel(true);
+      setCameraPanel(false);
+      syncSkyControls();
+    } else if (tool === 'camera') {
+      setPanel(false);
+      setSkyPanel(false);
+      setCameraPanel(true);
+    } else {
+      setPanel(false);
+      setSkyPanel(false);
+      setCameraPanel(false);
+    }
     updateStatus();
   }
 
@@ -56,7 +110,13 @@
     btn.addEventListener('click', () => {
       const tool = btn.dataset.tool;
       if (engine.activeToolId === tool) {
-        setPanel(!panelOpen);
+        if (tool === 'sky') {
+          setSkyPanel(!skyPanelOpen);
+        } else if (tool === 'camera') {
+          setCameraPanel(!cameraPanelOpen);
+        } else {
+          setPanel(!panelOpen);
+        }
         return;
       }
       selectTool(tool);
@@ -67,9 +127,19 @@
     setPanel(false);
   });
 
+  closeSkyPanelBtn.addEventListener('click', () => {
+    setSkyPanel(false);
+  });
+
+  closeCameraPanelBtn.addEventListener('click', () => {
+    setCameraPanel(false);
+  });
+
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       setPanel(false);
+      setSkyPanel(false);
+      setCameraPanel(false);
     }
   });
 
@@ -91,6 +161,222 @@
   bindRange(organicInput, document.getElementById('organicValue'));
   bindSelect(barkSelect);
   bindSelect(foliageSelect);
+
+  // Sky / environment controls
+  function formatHour(hour) {
+    const whole = Math.floor(hour);
+    let minutes = Math.round((hour - whole) * 60);
+    let h = whole % 24;
+    if (minutes === 60) {
+      minutes = 0;
+      h = (h + 1) % 24;
+    }
+    return `${String(h).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+  }
+
+  function renderSkySwatches() {
+    const sky = engine.getSky();
+    const skyGrad = `linear-gradient(180deg, ${sky.sky.join(', ')})`;
+    const groundGrad = `linear-gradient(180deg, ${sky.ground.join(', ')})`;
+    skySwatches.innerHTML = `
+      <div class="swatch-row">
+        <span class="swatch-label">Sky</span>
+        <div class="swatch" style="background:${skyGrad}"></div>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-label">Ground</span>
+        <div class="swatch" style="background:${groundGrad}"></div>
+      </div>
+    `;
+  }
+
+  function updateSkyPresetState() {
+    const hour = parseFloat(timeOfDayInput.value);
+    skyPresets.querySelectorAll('.chip').forEach((chip) => {
+      const on = Math.abs(parseFloat(chip.dataset.hour) - hour) < 0.06;
+      chip.classList.toggle('active', on);
+    });
+  }
+
+  function applySky() {
+    const hour = parseFloat(timeOfDayInput.value);
+    const haze = parseFloat(hazeInput.value);
+    const glow = parseFloat(glowInput.value);
+    const exposure = parseFloat(exposureInput.value);
+
+    engine.setSky({ hour, haze, glow, exposure });
+
+    timeOfDayValue.textContent = formatHour(hour);
+    hazeValue.textContent = `${Math.round(haze * 100)}%`;
+    glowValue.textContent = `${Math.round(glow * 100)}%`;
+    exposureValue.textContent = `${exposure.toFixed(2)}\u00d7`;
+    updateSkyPresetState();
+    renderSkySwatches();
+  }
+
+  function syncSkyControls() {
+    const state = engine.getSkyState();
+    timeOfDayInput.value = state.hour;
+    hazeInput.value = state.haze;
+    glowInput.value = state.glow;
+    exposureInput.value = state.exposure;
+    timeOfDayValue.textContent = formatHour(state.hour);
+    hazeValue.textContent = `${Math.round(state.haze * 100)}%`;
+    glowValue.textContent = `${Math.round(state.glow * 100)}%`;
+    exposureValue.textContent = `${state.exposure.toFixed(2)}\u00d7`;
+    updateSkyPresetState();
+    renderSkySwatches();
+  }
+
+  [timeOfDayInput, hazeInput, glowInput, exposureInput].forEach((input) => {
+    input.addEventListener('input', applySky);
+  });
+
+  skyPresets.querySelectorAll('.chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      timeOfDayInput.value = chip.dataset.hour;
+      applySky();
+    });
+  });
+
+  syncSkyControls();
+
+  // Camera / post-effect controls
+  const EFFECT_DEFS = [
+    { id: 'vignette', label: 'Vignette', defaultParam: 0.22 },
+    { id: 'grain', label: 'Film Grain', defaultParam: 0.1 },
+    { id: 'chromatic', label: 'Chromatic Aberration', defaultParam: 0.25 },
+    { id: 'saturation', label: 'Saturation', defaultParam: 0.55 },
+    { id: 'contrast', label: 'Contrast', defaultParam: 0.5 },
+    { id: 'warm', label: 'Warm Grade', defaultParam: 0.4 }
+  ];
+
+  const effectById = (id) => EFFECT_DEFS.find((def) => def.id === id);
+
+  let cameraBypass = false;
+  let cameraEffects = [
+    { id: 'vignette', param: 0.22, enabled: true },
+    { id: 'grain', param: 0.1, enabled: true }
+  ];
+
+  function applyCamera() {
+    engine.setCamera({
+      bypass: cameraBypass,
+      effects: cameraEffects.map((effect) => ({ ...effect }))
+    });
+  }
+
+  function renderAddOptions() {
+    const used = new Set(cameraEffects.map((effect) => effect.id));
+    const available = EFFECT_DEFS.filter((def) => !used.has(def.id));
+    effectAddSelect.innerHTML = available
+      .map((def) => `<option value="${def.id}">${def.label}</option>`)
+      .join('');
+    effectAddSelect.disabled = available.length === 0;
+    effectAddBtn.disabled = available.length === 0;
+  }
+
+  function renderEffectList() {
+    if (cameraEffects.length === 0) {
+      effectList.innerHTML =
+        '<p class="pipeline-note">No effects \u2014 the render goes straight to the canvas.</p>';
+    } else {
+      effectList.innerHTML = cameraEffects
+        .map((effect, index) => {
+          const def = effectById(effect.id) || { label: effect.id };
+          return `
+            <div class="effect-item ${effect.enabled ? '' : 'off'}" data-index="${index}">
+              <div class="effect-head">
+                <label class="effect-toggle" title="Enable effect">
+                  <input type="checkbox" data-act="toggle" ${effect.enabled ? 'checked' : ''}>
+                </label>
+                <span class="effect-name">${index + 1}. ${def.label}</span>
+                <div class="effect-order">
+                  <button type="button" data-act="up" title="Move earlier" ${index === 0 ? 'disabled' : ''}>&#9650;</button>
+                  <button type="button" data-act="down" title="Move later" ${index === cameraEffects.length - 1 ? 'disabled' : ''}>&#9660;</button>
+                  <button type="button" data-act="remove" title="Remove effect">&times;</button>
+                </div>
+              </div>
+              <input type="range" min="0" max="1" step="0.01" value="${effect.param}" data-act="param" aria-label="${def.label} strength">
+            </div>
+          `;
+        })
+        .join('');
+    }
+    cameraBypassInput.checked = cameraBypass;
+    renderAddOptions();
+  }
+
+  if (cameraPanel) {
+    const initialCamera = engine.getCameraState?.();
+    if (initialCamera) {
+      cameraBypass = initialCamera.bypass;
+      cameraEffects = initialCamera.effects;
+    }
+
+    cameraBypassInput.addEventListener('change', () => {
+      cameraBypass = cameraBypassInput.checked;
+      applyCamera();
+    });
+
+    effectList.addEventListener('input', (ev) => {
+      if (ev.target.dataset.act !== 'param') return;
+      const item = ev.target.closest('.effect-item');
+      const effect = cameraEffects[Number(item?.dataset.index)];
+      if (!effect) return;
+      effect.param = parseFloat(ev.target.value);
+      applyCamera();
+    });
+
+    effectList.addEventListener('change', (ev) => {
+      if (ev.target.dataset.act !== 'toggle') return;
+      const item = ev.target.closest('.effect-item');
+      const effect = cameraEffects[Number(item?.dataset.index)];
+      if (!effect) return;
+      effect.enabled = ev.target.checked;
+      item.classList.toggle('off', !effect.enabled);
+      applyCamera();
+    });
+
+    effectList.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-act]');
+      if (!btn) return;
+      const item = btn.closest('.effect-item');
+      const index = Number(item?.dataset.index);
+      const act = btn.dataset.act;
+
+      if (act === 'up' && index > 0) {
+        [cameraEffects[index - 1], cameraEffects[index]] = [
+          cameraEffects[index],
+          cameraEffects[index - 1]
+        ];
+      } else if (act === 'down' && index < cameraEffects.length - 1) {
+        [cameraEffects[index + 1], cameraEffects[index]] = [
+          cameraEffects[index],
+          cameraEffects[index + 1]
+        ];
+      } else if (act === 'remove') {
+        cameraEffects.splice(index, 1);
+      } else {
+        return;
+      }
+
+      renderEffectList();
+      applyCamera();
+    });
+
+    effectAddBtn.addEventListener('click', () => {
+      const id = effectAddSelect.value;
+      const def = effectById(id);
+      if (!def) return;
+      cameraEffects.push({ id: def.id, param: def.defaultParam, enabled: true });
+      renderEffectList();
+      applyCamera();
+    });
+
+    renderEffectList();
+    applyCamera();
+  }
 
   // Tree brush actions
   const toolActions = {

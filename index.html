@@ -47,11 +47,27 @@
         </svg>
         <span class="tool-label">Tree</span>
       </button>
+      <button id="skyToolBtn" class="tool-btn" data-tool="sky" title="Sky conditions" aria-pressed="false">
+        <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="9" r="3.6"/>
+          <path d="M12 2.5v1.8M5.8 4.3l1.3 1.3M18.2 4.3l-1.3 1.3M3 9h1.8M19.2 9H21"/>
+          <path d="M3 19h18"/>
+        </svg>
+        <span class="tool-label">Sky</span>
+      </button>
+      <button id="cameraToolBtn" class="tool-btn" data-tool="camera" title="Camera &amp; post effects" aria-pressed="false">
+        <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 9a2 2 0 0 1 2-2h1.5l1-1.7h5l1 1.7H18a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/>
+          <circle cx="12" cy="12.5" r="2.8"/>
+        </svg>
+        <span class="tool-label">Camera</span>
+      </button>
       <div class="toolbar-fill"></div>
       <span class="toolbar-version">v1.0</span>
     </aside>
 
     <main id="canvas-container">
+      <canvas id="glCanvas"></canvas>
       <canvas id="bgCanvas"></canvas>
       <canvas id="woodCanvas"></canvas>
       <canvas id="leafCanvas"></canvas>
@@ -98,6 +114,8 @@
               <option value="oak">Warm Oak</option>
               <option value="birch">Silver Birch</option>
               <option value="redwood">Redwood</option>
+              <option value="pine">Rough Pine</option>
+              <option value="willow">Grey Willow</option>
               <option value="dark">Ancient Ebony</option>
             </select>
           </div>
@@ -126,11 +144,117 @@
         </section>
       </div>
     </aside>
+
+    <aside id="skyPanel" class="sky-panel" aria-hidden="true" aria-label="Sky conditions">
+      <header class="panel-head">
+        <span class="eyebrow">Environment</span>
+        <h2>Sky</h2>
+        <p class="panel-sub">Time of day &amp; atmosphere</p>
+        <button id="closeSkyPanel" class="panel-close" aria-label="Close sky controls">&times;</button>
+      </header>
+
+      <div class="panel-body">
+        <section class="panel-section">
+          <h3 class="section-title">Time of Day</h3>
+
+          <div class="control">
+            <div class="control-head">
+              <label for="timeOfDay">Hour</label>
+              <span class="value" id="timeOfDayValue">12:00</span>
+            </div>
+            <input type="range" id="timeOfDay" min="0" max="24" step="0.1" value="12">
+          </div>
+
+          <div class="preset-row" id="skyPresets">
+            <button type="button" class="chip" data-hour="0">Night</button>
+            <button type="button" class="chip" data-hour="5">Dawn</button>
+            <button type="button" class="chip" data-hour="6.5">Sunrise</button>
+            <button type="button" class="chip" data-hour="9">Morning</button>
+            <button type="button" class="chip" data-hour="12">Noon</button>
+            <button type="button" class="chip" data-hour="15">Afternoon</button>
+            <button type="button" class="chip" data-hour="18">Golden</button>
+            <button type="button" class="chip" data-hour="19.5">Sunset</button>
+            <button type="button" class="chip" data-hour="21">Dusk</button>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h3 class="section-title">Atmosphere</h3>
+
+          <div class="control">
+            <div class="control-head">
+              <label for="haze">Haze</label>
+              <span class="value" id="hazeValue">35%</span>
+            </div>
+            <input type="range" id="haze" min="0" max="1" step="0.05" value="0.35">
+          </div>
+
+          <div class="control">
+            <div class="control-head">
+              <label for="glow">Sun Glow</label>
+              <span class="value" id="glowValue">60%</span>
+            </div>
+            <input type="range" id="glow" min="0" max="1" step="0.05" value="0.6">
+          </div>
+
+          <div class="control">
+            <div class="control-head">
+              <label for="exposure">Exposure</label>
+              <span class="value" id="exposureValue">1.00×</span>
+            </div>
+            <input type="range" id="exposure" min="0.2" max="2.5" step="0.05" value="1">
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h3 class="section-title">Palette</h3>
+          <div id="skySwatches" class="swatches"></div>
+        </section>
+      </div>
+    </aside>
+
+    <aside id="cameraPanel" class="sky-panel camera-panel" aria-hidden="true" aria-label="Camera post effects">
+      <header class="panel-head">
+        <span class="eyebrow">Camera</span>
+        <h2>Post</h2>
+        <p class="panel-sub">Ordered film &amp; lens effects</p>
+        <button id="closeCameraPanel" class="panel-close" aria-label="Close camera controls">&times;</button>
+      </header>
+
+      <div class="panel-body">
+        <section class="panel-section">
+          <h3 class="section-title">Effects</h3>
+
+          <label class="toggle-row">
+            <input type="checkbox" id="cameraBypass">
+            <span>Bypass all effects</span>
+          </label>
+
+          <div id="effectList" class="effect-list"></div>
+
+          <div class="effect-add">
+            <select id="effectAddSelect" aria-label="Choose an effect to add"></select>
+            <button type="button" id="effectAddBtn" class="action-btn">Add</button>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h3 class="section-title">Pipeline</h3>
+          <p class="pipeline-note">
+            HDR scene &rarr; bloom &rarr; exposure &rarr; ACES tone map &rarr; sRGB gamma.
+            Effects run top to bottom afterwards.
+          </p>
+        </section>
+      </div>
+    </aside>
   </div>
 </div>
 
+<script src="js/hdr.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/tree.js"></script>
+<script src="js/sky.js"></script>
+<script src="js/camera.js"></script>
 <script src="js/ui.js"></script>
 </body>
 </html>

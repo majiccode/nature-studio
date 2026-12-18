@@ -393,6 +393,20 @@ canvas {
   touch-action: none;
 }
 
+#glCanvas {
+  display: none;
+}
+
+.hdr #glCanvas {
+  display: block;
+}
+
+.hdr #bgCanvas,
+.hdr #woodCanvas,
+.hdr #leafCanvas {
+  opacity: 0;
+}
+
 #hint {
   position: absolute;
   bottom: 16px;
@@ -707,6 +721,229 @@ select option {
   grid-column: 1 / -1;
 }
 
+/* Sky panel --------------------------------------------------------------- */
+
+.sky-panel {
+  position: absolute;
+  top: 16px;
+  left: 90px;
+  display: flex;
+  flex-direction: column;
+  width: 324px;
+  max-width: calc(100% - 108px);
+  max-height: calc(100% - 32px);
+  border: 1px solid var(--line-bright);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--surface-2), var(--surface));
+  box-shadow: 0 26px 80px rgba(0, 0, 0, 0.62), var(--glow);
+  overflow: hidden;
+  transform: translateX(-14px) scale(0.98);
+  transform-origin: left top;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 0.32s var(--ease), opacity 0.26s ease, visibility 0.32s;
+  z-index: 26;
+}
+
+.sky-panel.open {
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.sky-panel .panel-body {
+  overflow-y: auto;
+}
+
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  padding: 5px 10px;
+  border: 1px solid var(--line-bright);
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transition: border-color 0.16s ease, background 0.16s ease,
+    color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.chip:hover {
+  border-color: var(--lime);
+  color: var(--lime);
+  background: rgba(184, 255, 90, 0.06);
+}
+
+.chip.active {
+  border-color: var(--lime);
+  background: rgba(184, 255, 90, 0.14);
+  color: var(--lime-soft);
+  box-shadow: 0 0 0 1px rgba(184, 255, 90, 0.18);
+}
+
+.swatches {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.swatch-label {
+  width: 54px;
+  flex-shrink: 0;
+  color: var(--dim);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.swatch {
+  flex: 1;
+  height: 30px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.25);
+}
+
+/* Camera post effects ----------------------------------------------------- */
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.toggle-row input[type="checkbox"],
+.effect-toggle input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--lime);
+  cursor: pointer;
+}
+
+.effect-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.effect-item {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.effect-item.off {
+  opacity: 0.55;
+}
+
+.effect-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.effect-toggle {
+  display: flex;
+  align-items: center;
+}
+
+.effect-name {
+  flex: 1;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.effect-item.off .effect-name {
+  color: var(--dim);
+}
+
+.effect-order {
+  display: flex;
+  gap: 3px;
+}
+
+.effect-order button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.effect-order button:hover:not(:disabled) {
+  border-color: var(--lime);
+  color: var(--lime);
+}
+
+.effect-order button:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.effect-item input[type="range"] {
+  margin: 0;
+}
+
+.effect-add {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.effect-add select {
+  flex: 1;
+  min-width: 0;
+}
+
+.effect-add .action-btn {
+  flex-shrink: 0;
+  min-height: 0;
+  padding: 8px 14px;
+}
+
+.pipeline-note {
+  margin: 0;
+  color: var(--dim);
+  font-size: 10px;
+  line-height: 1.65;
+  letter-spacing: 0.03em;
+}
+
 /* Responsive -------------------------------------------------------------- */
 
 @media (max-width: 760px) {
@@ -748,5 +985,11 @@ select option {
 
   .properties {
     width: 290px;
+  }
+
+  .sky-panel {
+    left: 74px;
+    width: 288px;
+    max-width: calc(100% - 86px);
   }
 }
