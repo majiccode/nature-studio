@@ -1,33 +1,17 @@
 (() => {
-  const container = document.getElementById('canvas-container');
-  const bgCanvas = document.getElementById('bgCanvas');
-  const woodCanvas = document.getElementById('woodCanvas');
-  const leafCanvas = document.getElementById('leafCanvas');
+  const engine = window.NatureEngine;
+  if (!engine) return;
 
-  const bgCtx = bgCanvas.getContext('2d');
-  const woodCtx = woodCanvas.getContext('2d');
-  const leafCtx = leafCanvas.getContext('2d');
+  const woodCtx = engine.layers.wood.ctx;
+  const leafCtx = engine.layers.leaf.ctx;
 
-  // Controls
-  const thicknessInput = document.getElementById('thickness');
-  const organicInput = document.getElementById('organic');
-  const barkSelect = document.getElementById('barkStyle');
-  const paletteSelect = document.getElementById('foliagePalette');
-  const showerBtn = document.getElementById('showerBtn');
-  const windBtn = document.getElementById('windBtn');
-  const undoBtn = document.getElementById('undoBtn');
-  const clearLeavesBtn = document.getElementById('clearLeavesBtn');
-  const clearAllBtn = document.getElementById('clearAllBtn');
-  const exportBtn = document.getElementById('exportBtn');
-
-  // Palette tree tool toggle
-  const treeToolBtn = document.getElementById('treeToolBtn');
-  const treeMenu = document.getElementById('treeMenu');
-
-  treeToolBtn.addEventListener('click', () => {
-    const open = treeMenu.classList.toggle('open');
-    treeToolBtn.setAttribute('aria-pressed', String(open));
-  });
+  // Brush settings, driven by the UI layer (js/ui.js)
+  const settings = {
+    thickness: 1.1,
+    organic: 0.9,
+    bark: 'oak',
+    foliage: 'summer'
+  };
 
   let width = 0;
   let height = 0;
@@ -83,54 +67,6 @@
     meadow: ['#4c9141', '#8bc34a', '#f1c40f', '#e67e22', '#ffb7c5', '#3a7532']
   };
 
-  function resize() {
-    const rect = container.getBoundingClientRect();
-    width = rect.width;
-    height = rect.height;
-    groundY = height * 0.86;
-
-    [bgCanvas, woodCanvas, leafCanvas].forEach(c => {
-      c.width = width;
-      c.height = height;
-    });
-
-    drawBackground();
-    redrawAllWood();
-  }
-
-  function drawBackground() {
-    // Painterly atmospheric sky gradient
-    const skyGrad = bgCtx.createLinearGradient(0, 0, 0, groundY);
-    skyGrad.addColorStop(0, '#1e2430');
-    skyGrad.addColorStop(0.55, '#2b3342');
-    skyGrad.addColorStop(1, '#3b4252');
-    bgCtx.fillStyle = skyGrad;
-    bgCtx.fillRect(0, 0, width, groundY);
-
-    // Subtle soft sun glow
-    const sunGrad = bgCtx.createRadialGradient(width * 0.25, height * 0.22, 10, width * 0.25, height * 0.22, width * 0.45);
-    sunGrad.addColorStop(0, 'rgba(255, 238, 200, 0.12)');
-    sunGrad.addColorStop(1, 'rgba(255, 238, 200, 0)');
-    bgCtx.fillStyle = sunGrad;
-    bgCtx.fillRect(0, 0, width, groundY);
-
-    // Ground plane
-    const groundGrad = bgCtx.createLinearGradient(0, groundY, 0, height);
-    groundGrad.addColorStop(0, '#2a2622');
-    groundGrad.addColorStop(0.25, '#211d1a');
-    groundGrad.addColorStop(1, '#141210');
-    bgCtx.fillStyle = groundGrad;
-    bgCtx.fillRect(0, groundY, width, height - groundY);
-
-    // Horizon line highlight
-    bgCtx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-    bgCtx.lineWidth = 1.5;
-    bgCtx.beginPath();
-    bgCtx.moveTo(0, groundY);
-    bgCtx.lineTo(width, groundY);
-    bgCtx.stroke();
-  }
-
   // Smooth & organically perturb a raw user stroke
   function morphStrokeToBranch(rawPoints) {
     if (rawPoints.length < 2) return null;
@@ -168,9 +104,9 @@
 
     if (resampled.length < 2) return null;
 
-    const scale = parseFloat(thicknessInput.value);
-    const wiggle = parseFloat(organicInput.value);
-    const palette = BARK_PALETTES[barkSelect.value];
+    const scale = settings.thickness;
+    const wiggle = settings.organic;
+    const palette = BARK_PALETTES[settings.bark];
 
     // Determine start thickness based on proximity to ground or existing thicker limbs
     const startPt = resampled[0];
@@ -429,33 +365,21 @@
     woodCtx.restore();
   }
 
-  // Pointer Events
-  function getPos(e) {
-    const rect = leafCanvas.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    return {
-      x: clientX - rect.left,
-      y: clientY - rect.top
-    };
-  }
-
-  leafCanvas.addEventListener('pointerdown', (e) => {
+  // Pointer handlers, called by the engine for the active brush
+  function onPointerDown(pos) {
     isDrawing = true;
-    const pos = getPos(e);
     // Snap near ground if user starts close to ground plane
     if (Math.abs(pos.y - groundY) < 18) {
       pos.y = groundY + 3;
     }
     currentStroke = [pos];
-  });
+  }
 
-  leafCanvas.addEventListener('pointermove', (e) => {
+  function onPointerMove(pos) {
     if (!isDrawing) return;
-    const pos = getPos(e);
     currentStroke.push(pos);
     drawGuidePreview(currentStroke);
-  });
+  }
 
   function finishStroke() {
     if (!isDrawing) return;
@@ -470,12 +394,9 @@
     redrawAllWood();
   }
 
-  leafCanvas.addEventListener('pointerup', finishStroke);
-  leafCanvas.addEventListener('pointercancel', finishStroke);
-
   // Leaf Shower & Lush Foliage Clusters
   function spawnLeafShower() {
-    const palette = LEAF_PALETTES[paletteSelect.value];
+    const palette = LEAF_PALETTES[settings.foliage];
 
     // Determine horizontal spawn range around existing twigs (or full screen if none)
     let minX = width * 0.1;
@@ -581,6 +502,7 @@
   }
 
   function updateAndRenderLeaves() {
+    if (!width || !height) return;
     leafCtx.clearRect(0, 0, width, height);
 
     // Gentle ambient breeze + optional wind gusts
@@ -639,24 +561,22 @@
 
       drawTriangleLeaf(leafCtx, leaf.x, leaf.y, leaf.size, leaf.angle, leaf.color);
     }
-
-    requestAnimationFrame(updateAndRenderLeaves);
   }
 
-  // UI Button Actions
-  showerBtn.addEventListener('click', () => {
+  // Engine actions, exposed to the UI layer
+  function leafShower() {
     if (branches.length === 0) {
       // Paint a graceful starter tree automatically if canvas is blank
       paintStarterTree();
     }
     spawnLeafShower();
-  });
+  }
 
-  windBtn.addEventListener('click', () => {
+  function windGust() {
     windForce = (Math.random() < 0.5 ? -1 : 1) * (4.5 + Math.random() * 3.5);
     // Shake a few leaves loose into the breeze
     if (attachedClusters.length > 0) {
-      const palette = LEAF_PALETTES[paletteSelect.value];
+      const palette = LEAF_PALETTES[settings.foliage];
       for (let i = 0; i < 18; i++) {
         const c = attachedClusters[Math.floor(Math.random() * attachedClusters.length)];
         fallingLeaves.push({
@@ -674,39 +594,24 @@
         });
       }
     }
-  });
+  }
 
-  undoBtn.addEventListener('click', () => {
+  function undoBranch() {
     branches.pop();
     redrawAllWood();
-  });
+  }
 
-  clearLeavesBtn.addEventListener('click', () => {
+  function clearLeaves() {
     fallingLeaves = [];
     attachedClusters = [];
-  });
+  }
 
-  clearAllBtn.addEventListener('click', () => {
+  function resetCanvas() {
     branches = [];
     fallingLeaves = [];
     attachedClusters = [];
     redrawAllWood();
-  });
-
-  exportBtn.addEventListener('click', () => {
-    const out = document.createElement('canvas');
-    out.width = width;
-    out.height = height;
-    const octx = out.getContext('2d');
-    octx.drawImage(bgCanvas, 0, 0);
-    octx.drawImage(woodCanvas, 0, 0);
-    octx.drawImage(leafCanvas, 0, 0);
-
-    const link = document.createElement('a');
-    link.download = 'painted-tree.png';
-    link.href = out.toDataURL('image/png');
-    link.click();
-  });
+  }
 
   function paintStarterTree() {
     const cx = width * 0.5;
@@ -744,7 +649,42 @@
     redrawAllWood();
   }
 
-  window.addEventListener('resize', resize);
-  resize();
-  requestAnimationFrame(updateAndRenderLeaves);
+  engine.registerTool('tree', {
+    label: 'Tree',
+    hint: 'Drag upward from the ground to paint trunks & limbs',
+
+    onResize() {
+      width = engine.width;
+      height = engine.height;
+      groundY = engine.groundY;
+      redrawAllWood();
+    },
+
+    onDeactivate() {
+      isDrawing = false;
+      currentStroke = null;
+      redrawAllWood();
+    },
+
+    onReset: resetCanvas,
+
+    onPointerDown,
+    onPointerMove,
+    onPointerUp: finishStroke,
+
+    setSettings(patch) {
+      Object.assign(settings, patch);
+    },
+
+    actions: {
+      leafShower,
+      windGust,
+      undoBranch,
+      clearLeaves
+    },
+
+    tick() {
+      updateAndRenderLeaves();
+    }
+  });
 })();

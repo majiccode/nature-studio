@@ -3,77 +3,134 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Natural Studio</title>
+  <title>Nature Studio — Paint Trees</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 
-<aside id="palette">
-  <button id="treeToolBtn" class="palette-btn active" title="Tree tool" aria-pressed="true">
-    <span class="icon">🌳</span>
-    <span class="label">Tree</span>
-  </button>
-  <div id="treeMenu" class="tool-menu open">
-    <div class="menu-section">
-      <div class="control-group">
-        <label for="thickness">Trunk Scale</label>
-        <input type="range" id="thickness" min="0.5" max="2.2" step="0.1" value="1.1">
-      </div>
-      <div class="control-group">
-        <label for="organic">Organic Wiggle</label>
-        <input type="range" id="organic" min="0" max="2.0" step="0.1" value="0.9">
-      </div>
-      <div class="control-group">
-        <label for="barkStyle">Bark</label>
-        <select id="barkStyle">
-          <option value="oak">Warm Oak</option>
-          <option value="birch">Silver Birch</option>
-          <option value="redwood">Redwood</option>
-          <option value="dark">Ancient Ebony</option>
-        </select>
-      </div>
-      <div class="control-group">
-        <label for="foliagePalette">Foliage</label>
-        <select id="foliagePalette">
-          <option value="summer">Lush Summer</option>
-          <option value="autumn">Autumn Harvest</option>
-          <option value="sakura">Cherry Blossom</option>
-          <option value="meadow">Mixed Meadow</option>
-        </select>
-      </div>
-    </div>
-    <div class="menu-actions">
-      <button id="showerBtn" class="primary">Leaf Shower</button>
-      <button id="windBtn">Wind Gust</button>
-      <button id="undoBtn">Undo Branch</button>
-      <button id="clearLeavesBtn">Clear Leaves</button>
-      <button id="clearAllBtn">Reset Canvas</button>
-      <button id="exportBtn">Save PNG</button>
-    </div>
-  </div>
-</aside>
-
-<div id="shell">
-  <header>
+<div id="app">
+  <header class="topbar">
     <div class="brand">
-      <svg class="brand-logo" viewBox="0 0 24 24" aria-hidden="true">
-        <path fill="#58a6ff" d="M12 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 13c-4.42 0-8 3.58-8 8h2c0-3.31 2.69-6 6-6s6 2.69 6 6h2c0-4.42-3.58-8-8-8zm0 14.5c-2.48 0-4.5-2.02-4.5-4.5S9.52 12 12 12s4.5 2.02 4.5 4.5S14.48 21 12 21z"/>
-        <path fill="#3fb950" d="M12 21a1 1 0 01-1-1v-4a1 1 0 112 0v4a1 1 0 01-1 1z"/>
-      </svg>
-      <span>Nature Studio</span>
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 19a4 4 0 0 1-2.24-7.32A3.5 3.5 0 0 1 9 6.03V6a3 3 0 1 1 6 0v.04a3.5 3.5 0 0 1 3.24 5.65A4 4 0 0 1 16 19Z"/>
+          <path d="M12 19v3"/>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Nature Studio</span>
+        <span class="brand-sub">// brush-based tree painter</span>
+      </span>
+    </div>
+    <div class="topbar-actions" role="toolbar" aria-label="Canvas actions">
+      <button id="topbarSaveBtn" class="topbar-btn accent">Save PNG</button>
+      <button id="topbarResetBtn" class="topbar-btn">Reset Canvas</button>
     </div>
     <div class="spacer"></div>
+    <div id="status" class="status idle">
+      <span class="dot-live"></span>
+      <span id="statusText">Idle</span>
+    </div>
     <div class="copyright">© Paul Adams</div>
   </header>
 
-  <div id="canvas-container">
-    <canvas id="bgCanvas"></canvas>
-    <canvas id="woodCanvas"></canvas>
-    <canvas id="leafCanvas"></canvas>
-    <div id="hint">Click and drag upward from the ground to paint trunks & limbs, then trigger Leaf Shower</div>
+  <div id="workspace">
+    <aside id="toolbar" aria-label="Brush palette">
+      <span class="toolbar-title">Tools</span>
+      <button id="treeToolBtn" class="tool-btn" data-tool="tree" title="Tree brush" aria-pressed="false">
+        <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 19a4 4 0 0 1-2.24-7.32A3.5 3.5 0 0 1 9 6.03V6a3 3 0 1 1 6 0v.04a3.5 3.5 0 0 1 3.24 5.65A4 4 0 0 1 16 19Z"/>
+          <path d="M12 19v3"/>
+        </svg>
+        <span class="tool-label">Tree</span>
+      </button>
+      <div class="toolbar-fill"></div>
+      <span class="toolbar-version">v1.0</span>
+    </aside>
+
+    <main id="canvas-container">
+      <canvas id="bgCanvas"></canvas>
+      <canvas id="woodCanvas"></canvas>
+      <canvas id="leafCanvas"></canvas>
+      <div id="hint">Select the Tree brush on the left to begin</div>
+    </main>
+
+    <aside id="properties" class="properties" aria-hidden="true" aria-label="Tree brush properties">
+      <header class="panel-head">
+        <span class="eyebrow">Brush</span>
+        <h2>Tree</h2>
+        <p class="panel-sub">Grow organic trunks &amp; limbs</p>
+        <button id="closePanel" class="panel-close" aria-label="Close properties">&times;</button>
+      </header>
+
+      <div class="panel-body">
+        <section class="panel-section">
+          <h3 class="section-title">Shape</h3>
+
+          <div class="control">
+            <div class="control-head">
+              <label for="thickness">Trunk Scale</label>
+              <span class="value" id="thicknessValue">1.1</span>
+            </div>
+            <input type="range" id="thickness" min="0.5" max="2.2" step="0.1" value="1.1">
+          </div>
+
+          <div class="control">
+            <div class="control-head">
+              <label for="organic">Organic Wiggle</label>
+              <span class="value" id="organicValue">0.9</span>
+            </div>
+            <input type="range" id="organic" min="0" max="2.0" step="0.1" value="0.9">
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h3 class="section-title">Palette</h3>
+
+          <div class="control">
+            <div class="control-head">
+              <label for="barkStyle">Bark</label>
+            </div>
+            <select id="barkStyle">
+              <option value="oak">Warm Oak</option>
+              <option value="birch">Silver Birch</option>
+              <option value="redwood">Redwood</option>
+              <option value="dark">Ancient Ebony</option>
+            </select>
+          </div>
+
+          <div class="control">
+            <div class="control-head">
+              <label for="foliagePalette">Foliage</label>
+            </div>
+            <select id="foliagePalette">
+              <option value="summer">Lush Summer</option>
+              <option value="autumn">Autumn Harvest</option>
+              <option value="sakura">Cherry Blossom</option>
+              <option value="meadow">Mixed Meadow</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h3 class="section-title">Actions</h3>
+          <div class="actions-grid">
+            <button id="showerBtn" class="action-btn primary">Leaf Shower</button>
+            <button id="windBtn" class="action-btn">Wind Gust</button>
+            <button id="undoBtn" class="action-btn">Undo Branch</button>
+            <button id="clearLeavesBtn" class="action-btn wide">Clear Leaves</button>
+          </div>
+        </section>
+      </div>
+    </aside>
   </div>
 </div>
 
+<script src="js/engine.js"></script>
 <script src="js/tree.js"></script>
+<script src="js/ui.js"></script>
 </body>
 </html>
