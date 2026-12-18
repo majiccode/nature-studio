@@ -637,6 +637,16 @@ canvas {
   font-variant-numeric: tabular-nums;
 }
 
+input[type="color"] {
+  width: 52px;
+  height: 30px;
+  padding: 3px;
+  border: 1px solid var(--line-bright);
+  border-radius: 4px;
+  background: var(--surface-3);
+  cursor: pointer;
+}
+
 input[type="range"] {
   -webkit-appearance: none;
   appearance: none;

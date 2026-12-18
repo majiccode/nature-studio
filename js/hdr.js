@@ -745,6 +745,7 @@ void main() {
 
     return {
       resize,
+      setGroundY(value) { groundFrac = value / height; },
       setSky,
       setCamera,
       render,

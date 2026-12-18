@@ -22,7 +22,7 @@
       </span>
       <span class="brand-text">
         <span class="brand-name">Nature Studio</span>
-        <span class="brand-sub">// brush-based tree painter</span>
+        <span class="brand-sub">// brush-based nature painter</span>
       </span>
     </div>
     <div class="topbar-actions" role="toolbar" aria-label="Canvas actions">
@@ -54,6 +54,12 @@
           <path d="M3 21h18M6 21C7 15 4 10 3 8c5 2 7 7 7 13M11 21C9 13 12 6 14 3c-1 8 0 12 0 18M16 21c-1-6 2-10 5-12-2 5-2 8-2 12"/>
         </svg>
         <span class="tool-label tool-label-compact">Folliage</span>
+      </button>
+      <button id="groundToolBtn" class="tool-btn" data-tool="ground" title="Ground plane &amp; soil" aria-pressed="false">
+        <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m3 14 9-5 9 5-9 5ZM3 18l9 5 9-5M3 10l9-5 9 5"/>
+        </svg>
+        <span class="tool-label">Ground</span>
       </button>
       <button id="skyToolBtn" class="tool-btn" data-tool="sky" title="Sky conditions" aria-pressed="false">
         <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -172,6 +178,44 @@
             <button id="clearLeavesBtn" class="action-btn wide">Clear Leaves</button>
           </div>
         </section>
+      </div>
+    </aside>
+
+    <aside id="groundPanel" class="properties" aria-hidden="true" aria-label="Ground options">
+      <header class="panel-head">
+        <span class="eyebrow">Scene</span>
+        <h2>Ground</h2>
+        <p class="panel-sub">Shape the plane &amp; choose your soil</p>
+        <button id="closeGroundPanel" class="panel-close" aria-label="Close ground options">&times;</button>
+      </header>
+      <div class="panel-body">
+        <section class="panel-section">
+          <h3 class="section-title">Ground plane</h3>
+          <div class="control">
+            <div class="control-head"><label for="groundSize">Plane Size</label><span class="value" id="groundSizeValue">14%</span></div>
+            <input id="groundSize" type="range" min="5" max="75" step="1" value="14">
+          </div>
+          <p class="pipeline-note">Increase the ground area to raise the horizon and make more room for grass, rocks &amp; water.</p>
+        </section>
+        <section class="panel-section">
+          <h3 class="section-title">Soil &amp; colours</h3>
+          <div class="control">
+            <div class="control-head"><label for="groundSoil">Dirt Type</label></div>
+            <select id="groundSoil"></select>
+          </div>
+          <div class="control">
+            <div class="control-head"><label for="groundFarColor">Distant Soil</label><input id="groundFarColor" type="color" value="#4a3f2c"></div>
+          </div>
+          <div class="control">
+            <div class="control-head"><label for="groundNearColor">Foreground Soil</label><input id="groundNearColor" type="color" value="#1b1710"></div>
+          </div>
+          <div class="control">
+            <div class="control-head"><label for="groundBrightness">Brightness</label><span class="value" id="groundBrightnessValue">100%</span></div>
+            <input id="groundBrightness" type="range" min="25" max="200" step="5" value="100">
+          </div>
+          <p class="pipeline-note">Soil colours follow the scene’s time of day and lighting.</p>
+        </section>
+        <section class="panel-section"><div class="actions-grid"><button id="resetGroundBtn" class="action-btn wide">Reset Ground</button></div></section>
       </div>
     </aside>
 

@@ -31,6 +31,16 @@
   let width = 0;
   let height = 0;
   let groundY = 0;
+  const groundPresets = {
+    woodland: { label: 'Woodland Earth', farColor: '#4a3f2c', nearColor: '#1b1710' },
+    clay: { label: 'Red Clay', farColor: '#a65e40', nearColor: '#482a20' },
+    sand: { label: 'Sandy Soil', farColor: '#c4aa72', nearColor: '#746044' },
+    loam: { label: 'Rich Loam', farColor: '#514134', nearColor: '#201914' },
+    chalk: { label: 'Pale Chalk', farColor: '#b5b2a1', nearColor: '#656657' }
+  };
+  const groundDefaults = { size: 0.14, soil: 'woodland', brightness: 1,
+    farColor: groundPresets.woodland.farColor, nearColor: groundPresets.woodland.nearColor };
+  const groundState = { ...groundDefaults };
   let pointerActive = false;
   let drawingPointer = null;
   let viewportWidth = 0;
@@ -402,7 +412,40 @@
   }
 
   function getSky() {
-    return interpolateSky(skyState.hour);
+    const sky = interpolateSky(skyState.hour);
+    // Soil colours retain the same time-of-day illumination as the original earth.
+    const reference = [groundPresets.woodland.farColor, '#332b1f', groundPresets.woodland.nearColor];
+    const colors = [groundState.farColor, mixColor(groundState.farColor, groundState.nearColor, 0.48), groundState.nearColor];
+    sky.ground = colors.map((color, i) => {
+      const base = parseColor(color);
+      const light = parseColor(sky.ground[i]);
+      const ref = parseColor(reference[i]);
+      return `rgb(${base.slice(0, 3).map((value, channel) =>
+        Math.round(clamp(value * light[channel] / Math.max(1, ref[channel]) * groundState.brightness, 0, 255))).join(',')})`;
+    });
+    return sky;
+  }
+
+  function setGround(patch) {
+    if (!patch) return;
+    const previousSize = groundState.size;
+    if (groundPresets[patch.soil]) {
+      const { farColor, nearColor } = groundPresets[patch.soil];
+      Object.assign(groundState, { farColor, nearColor, soil: patch.soil });
+    }
+    for (const [key, min, max] of [['size', 0.05, 0.75], ['brightness', 0.25, 2]]) {
+      if (patch[key] != null && Number.isFinite(Number(patch[key]))) groundState[key] = clamp(Number(patch[key]), min, max);
+    }
+    for (const key of ['farColor', 'nearColor']) {
+      if (/^#[0-9a-f]{6}$/i.test(patch[key] || '')) groundState[key] = patch[key];
+    }
+    groundY = height * (1 - groundState.size);
+    hdr?.setGroundY(groundY);
+    drawBackground();
+    if (previousSize !== groundState.size) {
+      for (const tool of tools.values()) tool.onResize?.(api);
+    }
+    emit('groundchange', { ...groundState });
   }
 
   function getSkyState() {
@@ -598,7 +641,7 @@
     const worldScale = Math.min(3, 4096 / Math.max(viewportWidth, viewportHeight));
     width = Math.round(viewportWidth * worldScale);
     height = Math.round(viewportHeight * worldScale);
-    groundY = height * 0.86;
+    groundY = height * (1 - groundState.size);
 
     for (const { canvas } of Object.values(layers)) {
       canvas.width = width;
@@ -778,6 +821,7 @@
   const api = {
     layers,
     on,
+    emit,
 
     get width() {
       return width;
@@ -830,6 +874,10 @@
     setSky,
     getSky,
     getSkyState,
+    setGround,
+    getGroundState: () => ({ ...groundState }),
+    getGroundPresets: () => Object.fromEntries(Object.entries(groundPresets).map(([id, preset]) => [id, { ...preset }])),
+    resetGround: () => setGround(groundDefaults),
     getLighting,
     redrawBackground: drawBackground,
 

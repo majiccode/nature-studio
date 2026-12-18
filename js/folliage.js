@@ -5,6 +5,8 @@
   const ctx = engine.layers.folliage.ctx;
   const snapshot = document.createElement('canvas');
   const snapshotCtx = snapshot.getContext('2d');
+  const settledSnapshot = document.createElement('canvas');
+  const settledCtx = settledSnapshot.getContext('2d');
   const settings = {
     flowerAmount: 60, flowerSize: 7,
     brushSize: 42, maxHeight: 48, density: 0.65, bend: 0.35,
@@ -26,6 +28,10 @@
   let renderingStroke = null;
   let bladeIndex = 0;
   let flowers = [];
+  let fallingFlowers = [];
+  let settledDirty = true;
+  let windForce = 0;
+  let windPhase = 0;
   let lastTime = null;
   let nextStrokeId = 1;
 
@@ -112,36 +118,79 @@
       [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
     }
     let added = 0;
+    const occupied = [...flowers, ...fallingFlowers];
     for (const tip of candidates) {
-      if (added >= settings.flowerAmount || flowers.length >= 1200) break;
+      if (added >= settings.flowerAmount || occupied.length >= 1200) break;
       const size = settings.flowerSize * tip.depth * (0.7 + Math.random() * 0.6);
       if (tip.y < size + 2 || !treeFree(tip, size, masks)) continue;
-      if (flowers.some((flower) => {
+      if (occupied.some((flower) => {
         const anchor = grassTips.get(flower.target);
         return anchor && Math.hypot(anchor.x - tip.x, anchor.y - tip.y) < (flower.size + size) * 1.15;
       })) continue;
       const type = Math.floor(Math.random() * FLOWERS.length);
-      flowers.push({
+      const flower = {
         target: tip.id, size, type, color: Math.floor(Math.random() * FLOWERS[type].colors.length),
         angle: Math.random() * Math.PI * 2, tilt: 0.6 + Math.random() * 0.35,
         phase: Math.random() * Math.PI * 2, progress: -Math.random() * 0.5,
         duration: 2.4 + Math.random() * 1.6
-      });
+      };
+      fallingFlowers.push(flower);
+      occupied.push(flower);
       added++;
     }
     dirty = true;
   }
 
-  function renderFlowers() {
+  function flowerPosition(flower) {
+    const tip = grassTips.get(flower.target);
+    if (!tip) return null;
+    const t = Math.min(1, flower.progress);
+    return {
+      x: tip.x + Math.sin(t * Math.PI) * Math.sin(t * 9 + flower.phase) * 24 +
+        windForce * (1.2 + Math.sin(windPhase + flower.phase) * 0.4),
+      y: lerp(-flower.size * 3, tip.y, t)
+    };
+  }
+
+  function flowerOutOfBounds(flower, position) {
+    if (!position) return true;
+    const radius = flower.size * 1.5;
+    if (position.y + radius >= 0) flower.enteredView = true;
+    return position.x + radius < 0 || position.x - radius > engine.width ||
+      position.y - radius > engine.height || (flower.enteredView && position.y + radius < 0);
+  }
+
+  function renderFlowers(list) {
     const light = engine.getLighting();
-    for (const flower of flowers) {
-      const tip = grassTips.get(flower.target);
-      if (!tip || flower.progress < 0) continue;
-      const t = Math.min(1, flower.progress);
-      const drift = Math.sin(t * Math.PI) * Math.sin(t * 9 + flower.phase) * 24;
-      drawFlower(flower, tip.x + drift,
-        lerp(-flower.size * 3, tip.y, t), t < 1, light);
+    for (const flower of list) {
+      if (flower.progress < 0) continue;
+      const position = flowerPosition(flower);
+      if (!position) continue;
+      drawFlower(flower, position.x, position.y, flower.progress < 1, light);
     }
+  }
+
+  function renderFlowerLayer() {
+    ctx.clearRect(0, 0, engine.width, engine.height);
+    if (windForce) {
+      ctx.drawImage(snapshot, 0, 0);
+      renderFlowers(flowers);
+    } else {
+      if (settledDirty) {
+        ctx.drawImage(snapshot, 0, 0);
+        renderFlowers(flowers);
+        settledSnapshot.width = ctx.canvas.width;
+        settledSnapshot.height = ctx.canvas.height;
+        settledCtx.drawImage(ctx.canvas, 0, 0);
+        settledDirty = false;
+      } else {
+        ctx.drawImage(settledSnapshot, 0, 0);
+      }
+    }
+    if (activeStroke) renderStroke(activeStroke);
+    renderFlowers(fallingFlowers);
+    engine.notifyLayer('folliage');
+    dirty = false;
   }
 
   function random(seed) {
@@ -342,11 +391,10 @@
     grassTips = collectingTips;
     collectingTips = null;
     flowers = flowers.filter((flower) => grassTips.has(flower.target));
+    fallingFlowers = fallingFlowers.filter((flower) => grassTips.has(flower.target));
     saveSnapshot();
-    if (activeStroke) renderStroke(activeStroke);
-    renderFlowers();
-    engine.notifyLayer('folliage');
-    dirty = false;
+    settledDirty = true;
+    renderFlowerLayer();
   }
 
   function appendPoint(pos) {
@@ -371,6 +419,10 @@
   }
 
   engine.on('skychange', redraw);
+  engine.on('windgust', ({ force }) => {
+    windForce = force;
+    dirty = true;
+  });
   engine.registerTool('folliage', {
     label: 'Folliage',
     hint: 'Start on the ground • Pull up for grass • Add a Wildflower Shower in properties',
@@ -393,6 +445,8 @@
     onReset() {
       strokes = [];
       flowers = [];
+      fallingFlowers = [];
+      windForce = 0;
       activeStroke = null;
       redraw();
     },
@@ -405,31 +459,44 @@
     },
     actions: {
       wildflowerShower,
-      clearFlowers() { flowers = []; dirty = true; },
+      clearFlowers() { flowers = []; fallingFlowers = []; settledDirty = true; dirty = true; },
       undoStroke() { activeStroke = null; strokes.pop(); redraw(); },
       clearCover() { activeStroke = null; strokes = []; redraw(); }
     },
     tick(time) {
       const delta = lastTime == null ? 0 : Math.min(0.05, Math.max(0, (time - lastTime) / 1000));
       lastTime = time;
-      const falling = flowers.filter((flower) => flower.progress < 1);
+      const wasWindy = windForce !== 0;
+      windForce *= Math.exp(-2.5 * delta);
+      if (Math.abs(windForce) < 0.02) windForce = 0;
+      if (!dirty && !fallingFlowers.length && !windForce && !wasWindy) return;
+      windPhase += delta * 1.5;
+      if (windForce) {
+        const remaining = flowers.filter((flower) => !flowerOutOfBounds(flower, flowerPosition(flower)));
+        if (remaining.length !== flowers.length) settledDirty = true;
+        flowers = remaining;
+      }
       let masks = null;
-      for (const flower of falling) {
+      for (let i = fallingFlowers.length - 1; i >= 0; i--) {
+        const flower = fallingFlowers[i];
         flower.progress += delta / flower.duration;
+        if (flower.progress < 0) continue;
+        if (flowerOutOfBounds(flower, flowerPosition(flower))) {
+          fallingFlowers.splice(i, 1);
+          continue;
+        }
         if (flower.progress >= 1) {
           masks ||= treeMasks();
           const tip = grassTips.get(flower.target);
-          if (!tip || !treeFree(tip, flower.size, masks)) flower.remove = true;
+          if (tip && treeFree(tip, flower.size, masks)) {
+            flower.progress = 1;
+            flowers.push(flower);
+            settledDirty = true;
+          }
+          fallingFlowers.splice(i, 1);
         }
       }
-      flowers = flowers.filter((flower) => !flower.remove);
-      if (!dirty && !falling.length) return;
-      ctx.clearRect(0, 0, engine.width, engine.height);
-      ctx.drawImage(snapshot, 0, 0);
-      if (activeStroke) renderStroke(activeStroke);
-      renderFlowers();
-      engine.notifyLayer('folliage');
-      dirty = false;
+      renderFlowerLayer();
     }
   });
 })();

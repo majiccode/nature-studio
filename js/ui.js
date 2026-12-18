@@ -42,6 +42,14 @@
   let folliagePanelOpen = false;
   const cloudPanel = document.getElementById('cloudPanel');
   let cloudPanelOpen = false;
+  const groundPanel = document.getElementById('groundPanel');
+  let groundPanelOpen = false;
+
+  function setGroundPanel(open) {
+    groundPanelOpen = Boolean(open);
+    groundPanel.classList.toggle('open', groundPanelOpen);
+    groundPanel.setAttribute('aria-hidden', String(!groundPanelOpen));
+  }
 
   function setCloudPanel(open) {
     cloudPanelOpen = Boolean(open);
@@ -98,6 +106,7 @@
     engine.setActiveTool(tool);
     setFolliagePanel(tool === 'folliage');
     setCloudPanel(tool === 'cloud');
+    setGroundPanel(tool === 'ground');
     window.NatureLandscapeUI?.select(tool);
     toolButtons.forEach((btn) => {
       const on = btn.dataset.tool === tool;
@@ -143,6 +152,8 @@
       if (engine.activeToolId === tool) {
         if (['hill', 'rock', 'water'].includes(tool)) {
           window.NatureLandscapeUI?.toggle(tool);
+        } else if (tool === 'ground') {
+          setGroundPanel(!groundPanelOpen);
         } else if (tool === 'cloud') {
           setCloudPanel(!cloudPanelOpen);
         } else if (tool === 'folliage') {
@@ -168,6 +179,7 @@
     setFolliagePanel(false);
   });
   document.getElementById('closeCloudPanel').addEventListener('click', () => setCloudPanel(false));
+  document.getElementById('closeGroundPanel').addEventListener('click', () => setGroundPanel(false));
 
   closeSkyPanelBtn.addEventListener('click', () => {
     setSkyPanel(false);
@@ -181,12 +193,45 @@
     if (e.key === 'Escape') {
       window.NatureLandscapeUI?.select(null);
       setCloudPanel(false);
+      setGroundPanel(false);
       setFolliagePanel(false);
       setPanel(false);
       setSkyPanel(false);
       setCameraPanel(false);
     }
   });
+
+  // Ground plane and soil controls
+  engine.registerTool('ground', {
+    label: 'Ground', nonBrush: true,
+    hint: 'Adjust the ground plane size, dirt type and soil colours in Ground options'
+  });
+  const groundSoil = document.getElementById('groundSoil');
+  for (const [id, preset] of Object.entries(engine.getGroundPresets())) {
+    groundSoil.add(new Option(preset.label, id));
+  }
+  const groundSize = document.getElementById('groundSize');
+  const groundBrightness = document.getElementById('groundBrightness');
+  const groundFarColor = document.getElementById('groundFarColor');
+  const groundNearColor = document.getElementById('groundNearColor');
+  function syncGroundControls() {
+    const ground = engine.getGroundState();
+    groundSize.value = Math.round(ground.size * 100);
+    document.getElementById('groundSizeValue').textContent = `${groundSize.value}%`;
+    groundBrightness.value = Math.round(ground.brightness * 100);
+    document.getElementById('groundBrightnessValue').textContent = `${groundBrightness.value}%`;
+    groundSoil.value = ground.soil;
+    groundFarColor.value = ground.farColor;
+    groundNearColor.value = ground.nearColor;
+  }
+  groundSize.addEventListener('input', () => engine.setGround({ size: Number(groundSize.value) / 100 }));
+  groundBrightness.addEventListener('input', () => engine.setGround({ brightness: Number(groundBrightness.value) / 100 }));
+  groundSoil.addEventListener('change', () => engine.setGround({ soil: groundSoil.value }));
+  groundFarColor.addEventListener('input', () => engine.setGround({ farColor: groundFarColor.value }));
+  groundNearColor.addEventListener('input', () => engine.setGround({ nearColor: groundNearColor.value }));
+  document.getElementById('resetGroundBtn').addEventListener('click', () => engine.resetGround());
+  engine.on('groundchange', syncGroundControls);
+  syncGroundControls();
 
   // Tree brush controls
   function bindRange(input, valueEl) {

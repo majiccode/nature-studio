@@ -35,10 +35,15 @@
 
   // Leaves
   let fallingLeaves = [];
+  let settledLeaves = [];
   let attachedClusters = [];
   let windForce = 0;
   let windPhase = 0;
-  let leafLayerHasContent = false;
+  let lastLeafTime = null;
+  let leavesDirty = true;
+  let staticLeavesDirty = true;
+  const staticLeaves = document.createElement('canvas');
+  const staticLeafCtx = staticLeaves.getContext('2d');
 
   // Palettes sampled from real bark: a full tonal range (deep shadow -> rim)
   // plus moss and a texture type so each species reads distinctly.
@@ -1563,6 +1568,7 @@
       stiffness: 0.6 + Math.random() * 0.7,
       leaves
     });
+    staticLeavesDirty = true;
   }
 
   function drawLeaf(ctx, x, y, size, angle, color, variant, tilt = 1) {
@@ -1598,47 +1604,54 @@
     return null;
   }
 
-  function updateAndRenderLeaves() {
-    if (!width || !height) return;
-    if (!leafLight) leafLight = currentLight();
-    leafCtx.clearRect(0, 0, width, height);
-    let drewSomething = false;
+  function leafOutOfBounds(leaf) {
+    const radius = leaf.size * 1.5;
+    if (leaf.y + radius >= 0) leaf.enteredView = true;
+    return leaf.x + radius < 0 || leaf.x - radius > width ||
+      leaf.y - radius > height || (leaf.enteredView && leaf.y + radius < 0);
+  }
 
-    // Gentle ambient breeze + optional wind gusts
-    windPhase += 0.025;
-    windForce *= 0.96;
-    const currentWind = Math.sin(windPhase) * 0.6 + windForce;
-
-    // 1. Render attached lush foliage clusters with gentle wind sway
+  function renderStaticLeaves(target, force) {
     for (const cluster of attachedClusters) {
-      const swayX = Math.sin(windPhase * 1.4 + cluster.phase) * (1.8 + Math.abs(windForce) * 2.5) * cluster.stiffness + windForce * 1.8;
-      const swayY = Math.cos(windPhase * 1.1 + cluster.phase) * 0.8 * cluster.stiffness;
-
-      for (const l of cluster.leaves) {
-        drewSomething = true;
-        drawLeaf(
-          leafCtx,
-          cluster.x + l.dx + swayX,
-          cluster.y + l.dy + swayY,
-          l.size,
-          l.rot + swayX * 0.04,
-          l.color,
-          l.variant,
-          l.tilt
-        );
+      const swayX = force * (1.8 + Math.sin(windPhase * 1.4 + cluster.phase) * 0.6 * cluster.stiffness);
+      const swayY = Math.sin(windPhase * 1.1 + cluster.phase) * Math.abs(force) * 0.15 * cluster.stiffness;
+      for (const leaf of cluster.leaves) {
+        drawLeaf(target, cluster.x + leaf.dx + swayX, cluster.y + leaf.dy + swayY,
+          leaf.size, leaf.rot + swayX * 0.04, leaf.color, leaf.variant, leaf.tilt);
       }
     }
+    for (const leaf of settledLeaves) {
+      drawLeaf(target, leaf.x, leaf.y, leaf.size, leaf.angle, leaf.color, leaf.variant, 0.8);
+    }
+  }
 
-    // 2. Update & render falling leaves
+  function updateAndRenderLeaves(time) {
+    const delta = lastLeafTime == null ? 0 : clamp((time - lastLeafTime) / 1000, 0, 0.05);
+    lastLeafTime = time;
+    if (!width || !height) return;
+    const wasWindy = windForce !== 0;
+    windForce *= Math.exp(-2.5 * delta);
+    if (Math.abs(windForce) < 0.02) windForce = 0;
+    if (!fallingLeaves.length && !windForce && !wasWindy && !leavesDirty && !staticLeavesDirty) return;
+    if (!leafLight) leafLight = currentLight();
+    const step = delta * 60;
+    windPhase += delta * 1.5;
+    const currentWind = windForce;
+
+    // Only airborne leaves participate in physics and collision detection.
     for (let i = fallingLeaves.length - 1; i >= 0; i--) {
       const leaf = fallingLeaves[i];
-      leaf.swayOffset += 0.06;
-      leaf.x += leaf.vx + Math.sin(leaf.swayOffset) * 1.1 + currentWind * 0.7;
-      leaf.y += leaf.vy;
-      leaf.angle += leaf.spin + currentWind * 0.02;
+      leaf.swayOffset += 0.06 * step;
+      leaf.x += (leaf.vx + Math.sin(leaf.swayOffset) * 1.1 + currentWind * 0.7) * step;
+      leaf.y += leaf.vy * step;
+      leaf.angle += (leaf.spin + currentWind * 0.02) * step;
+      if (leafOutOfBounds(leaf)) {
+        fallingLeaves.splice(i, 1);
+        continue;
+      }
 
       // Check attachment to upper twigs
-      const hitNode = checkTwigCollision(leaf.x, leaf.y);
+      const hitNode = leaf.catchChance > 0 ? checkTwigCollision(leaf.x, leaf.y) : null;
       if (hitNode && Math.random() < leaf.catchChance * 0.22) {
         createFoliageCluster(
           hitNode.x + (Math.random() - 0.5) * 10,
@@ -1649,27 +1662,32 @@
         continue;
       }
 
-      // Settle briefly on ground then fade/remove
+      // Land once, then leave the animation list entirely.
       if (leaf.y >= groundY) {
         leaf.y = groundY;
-        leaf.vy = 0;
-        leaf.vx *= 0.85;
-        leaf.spin = 0;
-        if (Math.random() < 0.03) {
-          fallingLeaves.splice(i, 1);
-          continue;
-        }
+        settledLeaves.push(leaf);
+        fallingLeaves.splice(i, 1);
+        staticLeavesDirty = true;
       }
+    }
 
-      drewSomething = true;
-      const tilt = leaf.vy === 0 ? 0.8 : 0.55 + 0.45 * Math.abs(Math.cos(leaf.swayOffset * 0.7));
+    leafCtx.clearRect(0, 0, width, height);
+    if (windForce) {
+      renderStaticLeaves(leafCtx, windForce);
+    } else {
+      if (staticLeavesDirty) {
+        staticLeafCtx.clearRect(0, 0, width, height);
+        renderStaticLeaves(staticLeafCtx, 0);
+        staticLeavesDirty = false;
+      }
+      leafCtx.drawImage(staticLeaves, 0, 0);
+    }
+    for (const leaf of fallingLeaves) {
+      const tilt = 0.55 + 0.45 * Math.abs(Math.cos(leaf.swayOffset * 0.7));
       drawLeaf(leafCtx, leaf.x, leaf.y, leaf.size, leaf.angle, leaf.color, leaf.variant, tilt);
     }
-
-    if (drewSomething || leafLayerHasContent) {
-      engine.notifyLayer?.('leaf');
-    }
-    leafLayerHasContent = drewSomething;
+    engine.notifyLayer?.('leaf');
+    leavesDirty = false;
   }
 
   // Engine actions, exposed to the UI layer
@@ -1682,7 +1700,20 @@
   }
 
   function windGust() {
-    windForce = (Math.random() < 0.5 ? -1 : 1) * (4.5 + Math.random() * 3.5);
+    // Preserve direction during a burst; repeated clicks add to the decaying force.
+    const direction = windForce ? Math.sign(windForce) : (Math.random() < 0.5 ? -1 : 1);
+    windForce = direction * Math.min(24, Math.abs(windForce) + 6);
+    engine.emit('windgust', { force: windForce });
+    for (const leaf of settledLeaves) {
+      leaf.y -= 8 + Math.random() * Math.abs(windForce) * 4;
+      leaf.vx = direction * (0.4 + Math.random() * 0.8);
+      leaf.vy = 1.2 + Math.random() * 1.5;
+      leaf.spin = (Math.random() - 0.5) * 0.12;
+      leaf.catchChance = 0;
+      fallingLeaves.push(leaf);
+    }
+    settledLeaves = [];
+    staticLeavesDirty = true;
     // Shake a few leaves loose into the breeze
     if (attachedClusters.length > 0) {
       const palette = LEAF_PALETTES[settings.foliage];
@@ -1713,13 +1744,15 @@
 
   function clearLeaves() {
     fallingLeaves = [];
+    settledLeaves = [];
     attachedClusters = [];
+    windForce = 0;
+    staticLeavesDirty = true;
   }
 
   function resetCanvas() {
     branches = [];
-    fallingLeaves = [];
-    attachedClusters = [];
+    clearLeaves();
     redrawAllWood();
   }
 
@@ -1763,6 +1796,7 @@
   engine.on?.('skychange', () => {
     leafLight = null;
     leafSprites.clear();
+    staticLeavesDirty = true;
     if (width) redrawAllWood();
   });
 
@@ -1774,6 +1808,13 @@
       width = engine.width;
       height = engine.height;
       groundY = engine.groundY;
+      for (const leaf of settledLeaves) leaf.y = groundY;
+      staticLeaves.width = width;
+      staticLeaves.height = height;
+      settledLeaves = settledLeaves.filter((leaf) => !leafOutOfBounds(leaf));
+      attachedClusters = attachedClusters.filter((cluster) => cluster.leaves.some((leaf) =>
+        !leafOutOfBounds({ x: cluster.x + leaf.dx, y: cluster.y + leaf.dy, size: leaf.size, enteredView: true })));
+      staticLeavesDirty = true;
       redrawAllWood();
     },
 
@@ -1796,6 +1837,7 @@
         ? clamp(settings.roughness, 0, 2) : previousRoughness;
       if (settings.roughness !== previousRoughness) {
         leafSprites.clear();
+        staticLeavesDirty = true;
         redrawAllWood();
       }
     },
@@ -1807,8 +1849,8 @@
       clearLeaves
     },
 
-    tick() {
-      updateAndRenderLeaves();
+    tick(time) {
+      updateAndRenderLeaves(time);
     }
   });
 })();
