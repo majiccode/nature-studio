@@ -38,6 +38,14 @@
   let panelOpen = false;
   let skyPanelOpen = false;
   let cameraPanelOpen = false;
+  const folliagePanel = document.getElementById('folliagePanel');
+  let folliagePanelOpen = false;
+
+  function setFolliagePanel(open) {
+    folliagePanelOpen = Boolean(open);
+    folliagePanel.classList.toggle('open', folliagePanelOpen);
+    folliagePanel.setAttribute('aria-hidden', String(!folliagePanelOpen));
+  }
 
   function setPanel(open) {
     panelOpen = Boolean(open);
@@ -65,7 +73,7 @@
       : 'Idle';
     hint.textContent = tool
       ? tool.hint
-      : 'Select the Tree brush on the left to begin';
+      : 'Select a brush on the left to begin';
   }
 
   function applySettings() {
@@ -80,13 +88,19 @@
 
   function selectTool(tool) {
     engine.setActiveTool(tool);
+    setFolliagePanel(tool === 'folliage');
     toolButtons.forEach((btn) => {
       const on = btn.dataset.tool === tool;
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-pressed', String(on));
     });
 
-    if (tool === 'tree') {
+    if (tool === 'folliage') {
+      applyFolliageSettings();
+      setPanel(false);
+      setSkyPanel(false);
+      setCameraPanel(false);
+    } else if (tool === 'tree') {
       applySettings();
       setPanel(true);
       setSkyPanel(false);
@@ -112,7 +126,9 @@
     btn.addEventListener('click', () => {
       const tool = btn.dataset.tool;
       if (engine.activeToolId === tool) {
-        if (tool === 'sky') {
+        if (tool === 'folliage') {
+          setFolliagePanel(!folliagePanelOpen);
+        } else if (tool === 'sky') {
           setSkyPanel(!skyPanelOpen);
         } else if (tool === 'camera') {
           setCameraPanel(!cameraPanelOpen);
@@ -129,6 +145,10 @@
     setPanel(false);
   });
 
+  document.getElementById('closeFolliagePanel').addEventListener('click', () => {
+    setFolliagePanel(false);
+  });
+
   closeSkyPanelBtn.addEventListener('click', () => {
     setSkyPanel(false);
   });
@@ -139,6 +159,7 @@
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      setFolliagePanel(false);
       setPanel(false);
       setSkyPanel(false);
       setCameraPanel(false);
@@ -164,6 +185,39 @@
   bindRange(roughnessInput, document.getElementById('roughnessValue'));
   bindSelect(barkSelect);
   bindSelect(foliageSelect);
+
+  // Ground-cover controls apply to new strokes; previous strokes retain their
+  // own settings for deterministic undo, resizing, and time-of-day relighting.
+  const folliageInputs = Array.from(document.querySelectorAll('[data-folliage]'));
+  function syncGrassHeightLimit() {
+    const input = document.getElementById('grassMaxHeight');
+    input.max = Math.max(12, Math.ceil(engine.height));
+    input.dispatchEvent(new Event('input'));
+  }
+  function applyFolliageSettings() {
+    if (engine.activeToolId !== 'folliage') return;
+    engine.setSettings(Object.fromEntries(folliageInputs.map((input) => [
+      input.dataset.folliage, parseFloat(input.value)
+    ])));
+  }
+  folliageInputs.forEach((input) => {
+    const sync = () => {
+      const key = input.dataset.folliage;
+      const value = Number(input.value);
+      document.getElementById(`${input.id}Value`).textContent =
+        ['brushSize', 'maxHeight', 'noiseScale', 'flowerSize'].includes(key) ? `${value} px`
+          : ['octaves', 'flowerAmount'].includes(key) ? String(value) : `${Math.round(value * 100)}%`;
+      applyFolliageSettings();
+    };
+    input.addEventListener('input', sync);
+    sync();
+  });
+  engine.on('resize', syncGrassHeightLimit);
+  syncGrassHeightLimit();
+  document.getElementById('wildflowerShowerBtn').addEventListener('click', () => engine.runAction('wildflowerShower'));
+  document.getElementById('clearFlowersBtn').addEventListener('click', () => engine.runAction('clearFlowers'));
+  document.getElementById('undoFolliageBtn').addEventListener('click', () => engine.runAction('undoStroke'));
+  document.getElementById('clearFolliageBtn').addEventListener('click', () => engine.runAction('clearCover'));
 
   // Sky / environment controls
   function formatHour(hour) {

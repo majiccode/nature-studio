@@ -59,6 +59,7 @@ uniform float uGlowAmt;
 uniform float uStars;
 uniform sampler2D uWood;
 uniform sampler2D uLeaf;
+uniform sampler2D uFolliage;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -134,6 +135,8 @@ void main() {
   color = mix(color, toLinear(wood.rgb), wood.a);
   vec4 leaf = texture(uLeaf, screenUv);
   color = mix(color, toLinear(leaf.rgb), leaf.a);
+  vec4 folliage = texture(uFolliage, screenUv);
+  color = mix(color, toLinear(folliage.rgb), folliage.a);
 
   outColor = vec4(max(color, 0.0), 1.0);
 }`;
@@ -380,7 +383,8 @@ void main() {
       'uGlowAmt',
       'uStars',
       'uWood',
-      'uLeaf'
+      'uLeaf',
+      'uFolliage'
     ]);
     const brightU = uniforms(brightProg, ['uScene', 'uTexel', 'uThreshold']);
     const blurU = uniforms(blurProg, ['uTex', 'uDir']);
@@ -393,8 +397,8 @@ void main() {
     const effectU = uniforms(effectProg, ['uTex', 'uRes', 'uType', 'uParam', 'uSeed']);
 
     // Source layer textures (updated from the 2D canvases)
-    const layerTex = { wood: null, leaf: null };
-    const layerDirty = { wood: true, leaf: true };
+    const layerTex = { wood: null, leaf: null, folliage: null };
+    const layerDirty = { wood: true, leaf: true, folliage: true };
 
     // Ordered post-effect stack (controlled by the Camera tool)
     const camera = {
@@ -466,7 +470,7 @@ void main() {
     }
 
     function destroyLayerTextures() {
-      for (const key of ['wood', 'leaf']) {
+      for (const key of Object.keys(layerTex)) {
         if (layerTex[key]) {
           gl.deleteTexture(layerTex[key]);
           layerTex[key] = null;
@@ -501,6 +505,7 @@ void main() {
       // Allocate the brush textures once; uploads use texSubImage2D
       layerTex.wood = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
       layerTex.leaf = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
+      layerTex.folliage = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
       layerDirty.wood = true;
       layerDirty.leaf = true;
     }
@@ -554,6 +559,7 @@ void main() {
 
       if (layerDirty.wood && sources.wood) uploadLayer('wood', sources.wood);
       if (layerDirty.leaf && sources.leaf) uploadLayer('leaf', sources.leaf);
+      if (layerDirty.folliage && sources.folliage) uploadLayer('folliage', sources.folliage);
 
       gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.BLEND);
@@ -587,6 +593,9 @@ void main() {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, layerTex.leaf);
       gl.uniform1i(sceneU.uLeaf, 1);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, layerTex.folliage);
+      gl.uniform1i(sceneU.uFolliage, 2);
 
       gl.uniform2f(sceneU.uRes, width, height);
       gl.uniform1f(sceneU.uGroundFrac, groundFrac);
@@ -692,7 +701,7 @@ void main() {
     }
 
     function markDirty(name) {
-      if (name === 'wood' || name === 'leaf') layerDirty[name] = true;
+      if (name in layerDirty) layerDirty[name] = true;
     }
 
     function setCamera(config) {

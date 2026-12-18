@@ -358,6 +358,11 @@ button {
   text-transform: uppercase;
 }
 
+.tool-label-compact {
+  font-size: 7px;
+  letter-spacing: 0;
+}
+
 .toolbar-fill {
   flex: 1;
 }
@@ -393,6 +398,10 @@ canvas {
   touch-action: none;
 }
 
+#folliageCanvas {
+  pointer-events: none;
+}
+
 #glCanvas {
   display: none;
 }
@@ -403,6 +412,7 @@ canvas {
 
 .hdr #bgCanvas,
 .hdr #woodCanvas,
+.hdr #folliageCanvas,
 .hdr #leafCanvas {
   opacity: 0;
 }

@@ -47,6 +47,12 @@
         </svg>
         <span class="tool-label">Tree</span>
       </button>
+      <button id="folliageToolBtn" class="tool-btn" data-tool="folliage" title="Folliage — grass, moss &amp; wildflowers" aria-pressed="false">
+        <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 21h18M6 21C7 15 4 10 3 8c5 2 7 7 7 13M11 21C9 13 12 6 14 3c-1 8 0 12 0 18M16 21c-1-6 2-10 5-12-2 5-2 8-2 12"/>
+        </svg>
+        <span class="tool-label tool-label-compact">Folliage</span>
+      </button>
       <button id="skyToolBtn" class="tool-btn" data-tool="sky" title="Sky conditions" aria-pressed="false">
         <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="9" r="3.6"/>
@@ -71,7 +77,8 @@
       <canvas id="bgCanvas"></canvas>
       <canvas id="woodCanvas"></canvas>
       <canvas id="leafCanvas"></canvas>
-      <div id="hint">Select the Tree brush on the left to begin</div>
+      <canvas id="folliageCanvas"></canvas>
+      <div id="hint">Select a brush on the left to begin</div>
     </main>
 
     <aside id="properties" class="properties" aria-hidden="true" aria-label="Tree brush properties">
@@ -151,6 +158,79 @@
             <button id="undoBtn" class="action-btn">Undo Branch</button>
             <button id="clearLeavesBtn" class="action-btn wide">Clear Leaves</button>
           </div>
+        </section>
+      </div>
+    </aside>
+
+    <aside id="folliagePanel" class="properties" aria-hidden="true" aria-label="Folliage brush properties">
+      <header class="panel-head">
+        <span class="eyebrow">Ground cover</span>
+        <h2>Folliage</h2>
+        <p class="panel-sub">Grass, moss &amp; a shower of wildflowers</p>
+        <button id="closeFolliagePanel" class="panel-close" aria-label="Close Folliage properties">&times;</button>
+      </header>
+      <div class="panel-body">
+        <section class="panel-section">
+          <h3 class="section-title">Shape</h3>
+          <div class="control">
+            <div class="control-head"><label for="grassBrushSize">Brush Size</label><span class="value" id="grassBrushSizeValue">42 px</span></div>
+            <input type="range" id="grassBrushSize" data-folliage="brushSize" min="12" max="100" step="2" value="42">
+          </div>
+          <div class="control">
+            <div class="control-head"><label for="grassMaxHeight">Maximum Height</label><span class="value" id="grassMaxHeightValue">48 px</span></div>
+            <input type="range" id="grassMaxHeight" data-folliage="maxHeight" min="12" max="1000" step="1" value="48" title="Up to the full canvas height; pull upward to grow taller blades">
+          </div>
+          <div class="control">
+            <div class="control-head"><label for="grassDensity">Density</label><span class="value" id="grassDensityValue">65%</span></div>
+            <input type="range" id="grassDensity" data-folliage="density" min="0.1" max="1" step="0.05" value="0.65">
+          </div>
+          <div class="control">
+            <div class="control-head"><label for="grassBend">Blade Bend</label><span class="value" id="grassBendValue">35%</span></div>
+            <input type="range" id="grassBend" data-folliage="bend" min="0" max="1" step="0.05" value="0.35">
+          </div>
+        </section>
+        <section class="panel-section">
+          <h3 class="section-title">Moss &amp; color</h3>
+          <div class="control">
+            <div class="control-head"><label for="grassMossMix">Moss Mix</label><span class="value" id="grassMossMixValue">55%</span></div>
+            <input type="range" id="grassMossMix" data-folliage="mossMix" min="0" max="1" step="0.05" value="0.55" title="Moss coverage in ground strokes; filling an area increases the mix">
+          </div>
+          <div class="control">
+            <div class="control-head"><label for="grassVariation">Green Variation</label><span class="value" id="grassVariationValue">60%</span></div>
+            <input type="range" id="grassVariation" data-folliage="variation" min="0" max="1" step="0.05" value="0.6">
+          </div>
+          <div class="control">
+            <div class="control-head"><label for="grassNoiseScale">Color Patch Size</label><span class="value" id="grassNoiseScaleValue">80 px</span></div>
+            <input type="range" id="grassNoiseScale" data-folliage="noiseScale" min="20" max="200" step="5" value="80">
+          </div>
+          <div class="control">
+            <div class="control-head"><label for="grassOctaves">Perlin Octaves</label><span class="value" id="grassOctavesValue">4</span></div>
+            <input type="range" id="grassOctaves" data-folliage="octaves" min="1" max="6" step="1" value="4">
+          </div>
+        </section>
+        <section class="panel-section">
+          <h3 class="section-title">Wildflowers</h3>
+          <div class="control">
+            <div class="control-head"><label for="flowerAmount">Shower Amount</label><span class="value" id="flowerAmountValue">60</span></div>
+            <input type="range" id="flowerAmount" data-folliage="flowerAmount" min="10" max="160" step="10" value="60">
+          </div>
+          <div class="control">
+            <div class="control-head"><label for="flowerSize">Flower Size</label><span class="value" id="flowerSizeValue">7 px</span></div>
+            <input type="range" id="flowerSize" data-folliage="flowerSize" min="3" max="18" step="1" value="7">
+          </div>
+          <div class="actions-grid">
+            <button id="wildflowerShowerBtn" class="action-btn primary wide">Wildflower Shower</button>
+            <button id="clearFlowersBtn" class="action-btn wide">Clear Flowers</button>
+          </div>
+          <p class="pipeline-note">Paint grass first, then shower it with poppies, daisies, buttercups, cosmos &amp; cornflowers. Heads settle only on suitable grass tips, away from trees.</p>
+        </section>
+        <section class="panel-section">
+          <h3 class="section-title">Actions</h3>
+          <div class="actions-grid">
+            <button id="undoFolliageBtn" class="action-btn">Undo Stroke</button>
+            <button id="clearFolliageBtn" class="action-btn">Clear Cover</button>
+          </div>
+          <p class="pipeline-note" id="folliageHelp">Start on the ground and pull upward for taller grass. Sweep or scribble for a mossy carpet. Settings apply to new strokes.</p>
         </section>
       </div>
     </aside>
@@ -263,6 +343,7 @@
 <script src="js/hdr.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/tree.js"></script>
+<script src="js/folliage.js"></script>
 <script src="js/sky.js"></script>
 <script src="js/camera.js"></script>
 <script src="js/ui.js"></script>

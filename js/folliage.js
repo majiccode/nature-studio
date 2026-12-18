@@ -1,0 +1,435 @@
+(() => {
+  const engine = window.NatureEngine;
+  if (!engine) return;
+
+  const ctx = engine.layers.folliage.ctx;
+  const snapshot = document.createElement('canvas');
+  const snapshotCtx = snapshot.getContext('2d');
+  const settings = {
+    flowerAmount: 60, flowerSize: 7,
+    brushSize: 42, maxHeight: 48, density: 0.65, bend: 0.35,
+    mossMix: 0.55, variation: 0.6, noiseScale: 80, octaves: 4
+  };
+  const limits = {
+    flowerAmount: [10, 160], flowerSize: [3, 18],
+    brushSize: [12, 100], maxHeight: [12, Infinity], density: [0.1, 1],
+    bend: [0, 1], mossMix: [0, 1], variation: [0, 1],
+    noiseScale: [20, 200], octaves: [1, 6]
+  };
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  let strokes = [];
+  let activeStroke = null;
+  let dirty = false;
+  let grassTips = new Map();
+  let collectingTips = null;
+  let renderingStroke = null;
+  let bladeIndex = 0;
+  let flowers = [];
+  let lastTime = null;
+  let nextStrokeId = 1;
+
+  const FLOWERS = [
+    { name: 'poppy', petals: 5, width: 0.72, colors: ['#eb443c', '#f26a48', '#cc2e49'], center: '#29202c' },
+    { name: 'daisy', petals: 12, width: 0.23, colors: ['#fff8df', '#ffffff', '#f8e4ed'], center: '#edb937' },
+    { name: 'buttercup', petals: 5, width: 0.55, colors: ['#ffd338', '#ffe665', '#f7b82c'], center: '#bd8520' },
+    { name: 'cosmos', petals: 8, width: 0.42, colors: ['#e26ca8', '#c85799', '#f6afd1', '#fff0f2'], center: '#efc24c' },
+    { name: 'cornflower', petals: 11, width: 0.32, colors: ['#5989ed', '#7770d9', '#a88be8'], center: '#403365' }
+  ];
+
+  function drawFlower(flower, x, y, falling, light) {
+    const type = FLOWERS[flower.type];
+    const size = flower.size;
+    const shade = (color) => engine.mixColor(light.shadowColor, color, 0.3 + light.intensity * 0.7);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(flower.angle + (falling ? Math.sin(flower.progress * 10 + flower.phase) * 0.6 : 0));
+    ctx.scale(1, falling ? 0.75 + Math.sin(flower.progress * 16) * 0.2 : flower.tilt);
+    for (let i = 0; i < type.petals; i++) {
+      ctx.save();
+      ctx.rotate(i / type.petals * Math.PI * 2);
+      ctx.fillStyle = shade(type.colors[flower.color]);
+      ctx.beginPath();
+      if (type.name === 'cornflower') {
+        ctx.moveTo(size * 0.12, -size * 0.12);
+        ctx.lineTo(size * 0.9, -size * 0.32);
+        ctx.lineTo(size * 0.74, -size * 0.08);
+        ctx.lineTo(size, 0);
+        ctx.lineTo(size * 0.74, size * 0.1);
+        ctx.lineTo(size * 0.9, size * 0.32);
+        ctx.lineTo(size * 0.12, size * 0.12);
+      } else {
+        ctx.ellipse(size * 0.57, 0, size * 0.5, size * type.width, 0, 0, Math.PI * 2);
+      }
+      ctx.fill();
+      ctx.strokeStyle = engine.withAlpha(light.lightColor, 0.15 * light.intensity);
+      ctx.lineWidth = Math.max(0.35, size * 0.045);
+      ctx.beginPath();
+      ctx.moveTo(size * 0.3, 0);
+      ctx.lineTo(size * 0.86, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = shade(type.center);
+    ctx.beginPath();
+    ctx.arc(0, 0, size * (type.name === 'poppy' ? 0.3 : 0.25), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = engine.withAlpha('#fff3b0', 0.7 * light.intensity);
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3;
+      ctx.fillRect(Math.cos(a) * size * 0.15, Math.sin(a) * size * 0.15, 0.65, 0.65);
+    }
+    ctx.restore();
+  }
+
+  // Only actual blade tips are anchors. Moss pixels, tree branches and empty
+  // ground never enter this registry. Tree masks exclude overlapping heads.
+  function treeFree(tip, radius, masks) {
+    for (let y = Math.floor(tip.y - radius); y <= tip.y + radius; y += 2) {
+      for (let x = Math.floor(tip.x - radius); x <= tip.x + radius; x += 2) {
+        if (x < 0 || y < 0 || x >= ctx.canvas.width || y >= ctx.canvas.height) continue;
+        const index = (y * ctx.canvas.width + x) * 4 + 3;
+        if (masks.some((mask) => mask[index] > 28)) return false;
+      }
+    }
+    return true;
+  }
+
+  function treeMasks() {
+    return ['wood', 'leaf'].map((name) => engine.layers[name].ctx.getImageData(
+      0, 0, ctx.canvas.width, ctx.canvas.height
+    ).data);
+  }
+
+  function wildflowerShower() {
+    finishStroke();
+    if (!grassTips.size) return;
+    const masks = treeMasks();
+    const candidates = Array.from(grassTips.values());
+    // Shuffle without replacement; reserve a little space around each head.
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+    }
+    let added = 0;
+    for (const tip of candidates) {
+      if (added >= settings.flowerAmount || flowers.length >= 1200) break;
+      const size = settings.flowerSize * tip.depth * (0.7 + Math.random() * 0.6);
+      if (tip.y < size + 2 || !treeFree(tip, size, masks)) continue;
+      if (flowers.some((flower) => {
+        const anchor = grassTips.get(flower.target);
+        return anchor && Math.hypot(anchor.x - tip.x, anchor.y - tip.y) < (flower.size + size) * 1.15;
+      })) continue;
+      const type = Math.floor(Math.random() * FLOWERS.length);
+      flowers.push({
+        target: tip.id, size, type, color: Math.floor(Math.random() * FLOWERS[type].colors.length),
+        angle: Math.random() * Math.PI * 2, tilt: 0.6 + Math.random() * 0.35,
+        phase: Math.random() * Math.PI * 2, progress: -Math.random() * 0.5,
+        duration: 2.4 + Math.random() * 1.6
+      });
+      added++;
+    }
+    dirty = true;
+  }
+
+  function renderFlowers() {
+    const light = engine.getLighting();
+    for (const flower of flowers) {
+      const tip = grassTips.get(flower.target);
+      if (!tip || flower.progress < 0) continue;
+      const t = Math.min(1, flower.progress);
+      const drift = Math.sin(t * Math.PI) * Math.sin(t * 9 + flower.phase) * 24;
+      drawFlower(flower, tip.x + drift,
+        lerp(-flower.size * 3, tip.y, t), t < 1, light);
+    }
+  }
+
+  function random(seed) {
+    return () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+  }
+
+  // Seeded gradient Perlin noise. All octaves share a spatial field, so nearby
+  // blades belong to the same green patch instead of looking like confetti.
+  function makePerlin(seed) {
+    const rnd = random(seed);
+    const perm = Array.from({ length: 256 }, (_, i) => i);
+    for (let i = 255; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [perm[i], perm[j]] = [perm[j], perm[i]];
+    }
+    const p = [...perm, ...perm];
+    const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+    const grad = (h, x, y) => {
+      switch (h & 7) {
+        case 0: return x + y;
+        case 1: return -x + y;
+        case 2: return x - y;
+        case 3: return -x - y;
+        case 4: return x;
+        case 5: return -x;
+        case 6: return y;
+        default: return -y;
+      }
+    };
+    return (x, y) => {
+      const ix = Math.floor(x) & 255;
+      const iy = Math.floor(y) & 255;
+      x -= Math.floor(x);
+      y -= Math.floor(y);
+      const u = fade(x);
+      const v = fade(y);
+      return lerp(
+        lerp(grad(p[p[ix] + iy], x, y), grad(p[p[ix + 1] + iy], x - 1, y), u),
+        lerp(grad(p[p[ix] + iy + 1], x, y - 1), grad(p[p[ix + 1] + iy + 1], x - 1, y - 1), u), v
+      );
+    };
+  }
+
+  const noise = makePerlin(71943);
+  function octaves(x, y, opts) {
+    let value = 0;
+    let weight = 0;
+    let amplitude = 1;
+    x = x / opts.noiseScale + 17.31;
+    y = y / opts.noiseScale + 43.76;
+    for (let i = 0; i < opts.octaves; i++) {
+      value += noise(x, y) * amplitude;
+      weight += amplitude;
+      amplitude *= 0.5;
+      x *= 2;
+      y *= 2;
+    }
+    return clamp(0.5 + value / weight * 0.85, 0, 1);
+  }
+
+  function green(x, y, opts, light, moss = false) {
+    const n = (octaves(x, y, opts) - 0.5) * opts.variation;
+    const hue = (moss ? 83 : 102) + n * 48;
+    const saturation = (moss ? 37 : 43) + n * 16;
+    const brightness = (moss ? 22 : 27) + n * 28;
+    return `hsl(${hue.toFixed(1)}, ${saturation.toFixed(1)}%, ${clamp(brightness * (0.25 + light.intensity * 0.85), 4, 65).toFixed(1)}%)`;
+  }
+
+  function drawBlade(x, y, length, lean, thickness, color, light) {
+    const tipX = x + lean;
+    const tipY = y - length;
+    const midX = x + lean * 0.18;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x - thickness * 0.5, y);
+    ctx.quadraticCurveTo(midX - thickness * 0.4, y - length * 0.65, tipX, tipY);
+    ctx.quadraticCurveTo(midX + thickness * 0.6, y - length * 0.47, x + thickness * 0.5, y);
+    ctx.fill();
+    if (length > 9) {
+      ctx.strokeStyle = engine.withAlpha(light.lightColor, 0.08 + light.intensity * 0.15);
+      ctx.lineWidth = Math.max(0.35, thickness * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(x, y - 1);
+      ctx.quadraticCurveTo(midX, y - length * 0.55, tipX, tipY);
+      ctx.stroke();
+    }
+  }
+
+  function drawStamp(x, y, bladeHeight, opts, rnd, light, mossAmount, direction, upright = false) {
+    const groundY = engine.groundY;
+    const depth = clamp((y - groundY) / Math.max(1, engine.height - groundY), 0, 1);
+    const perspective = 0.48 + depth * 0.52;
+    const radius = opts.brushSize * 0.5 * perspective;
+    // Moss lies flat on the plane; only the blades can rise above the horizon.
+    if (mossAmount > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, groundY, engine.width, engine.height - groundY);
+      ctx.clip();
+      for (let i = 0; i < 12 + opts.density * 32; i++) {
+        const angle = rnd() * Math.PI * 2;
+        const r = Math.sqrt(rnd()) * radius;
+        const mx = x + Math.cos(angle) * r;
+        const my = y + Math.sin(angle) * r * 0.38;
+        const size = (1 + rnd() * 3.8) * perspective;
+        ctx.globalAlpha = mossAmount * (0.32 + rnd() * 0.45);
+        ctx.fillStyle = green(mx, my, opts, light, true);
+        ctx.beginPath();
+        ctx.ellipse(mx, my, size * 2, size * 0.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = engine.withAlpha(light.lightColor, 0.22 * light.intensity);
+        ctx.fillRect(mx, my - size * 0.45, Math.max(0.6, size * 0.65), 0.65);
+      }
+      ctx.restore();
+    }
+    const blades = Math.round((7 + opts.density * 25) * (1 - mossAmount * 0.4));
+    const roots = [];
+    for (let i = 0; i < blades; i++) {
+      roots.push({
+        x: x + (rnd() - 0.5) * radius * 2,
+        y: clamp(y + (rnd() - 0.5) * radius * 0.55, groundY, engine.height - 0.5),
+        length: Math.min(opts.maxHeight, engine.height, bladeHeight) *
+          (upright ? 1 : perspective) * (0.35 + rnd() * 0.65),
+        lean: (rnd() - 0.5) * opts.bend + direction * 0.18,
+        width: (0.7 + rnd() * 1.4) * perspective
+      });
+    }
+    roots.sort((a, b) => a.y - b.y);
+    for (const root of roots) {
+      drawBlade(root.x, root.y, root.length, root.lean * root.length,
+        root.width, green(root.x, root.y, opts, light), light);
+      const id = `${renderingStroke.id}:${bladeIndex++}`;
+      const tipX = root.x + root.lean * root.length;
+      const tipY = root.y - root.length;
+      if (collectingTips && root.length >= 10 && tipX > 2 && tipX < engine.width - 2 && tipY > 4) {
+        collectingTips.set(id, { id, x: tipX, y: tipY, depth: perspective });
+      }
+    }
+  }
+
+  function renderStroke(stroke) {
+    renderingStroke = stroke;
+    bladeIndex = 0;
+    const opts = stroke.settings;
+    const rnd = random(stroke.seed);
+    const light = engine.getLighting();
+    const points = stroke.points.map((p) => ({ x: p.x * engine.width, y: p.y * engine.height }));
+    const first = points[0];
+    let length = 0;
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      if (i) length += Math.hypot(p.x - points[i - 1].x, p.y - points[i - 1].y);
+    }
+    const last = points[points.length - 1];
+    const direct = Math.hypot(last.x - first.x, last.y - first.y);
+    const filling = clamp(1 - direct / Math.max(1, length), 0, 1);
+    const lift = first.y - last.y;
+    const upright = lift > 9 && length < direct * 1.8 &&
+      (last.y < engine.groundY || lift > direct * 0.6);
+    const bladeHeight = Math.min(opts.maxHeight, engine.height, 7 + length * (upright ? 1 : 0.3));
+    if (upright) {
+      drawStamp(first.x, first.y, bladeHeight, opts, rnd, light, opts.mossMix * 0.08,
+        clamp((last.x - first.x) / Math.max(1, lift), -1, 1), true);
+      return;
+    }
+    const moss = opts.mossMix * (0.5 + filling * 0.5);
+    const spacing = Math.max(3, opts.brushSize * 0.18);
+    let remaining = 0;
+    for (let i = 0; i < points.length; i++) {
+      const a = i ? points[i - 1] : points[i];
+      const b = points[i];
+      // Do not connect separate ground segments through the sky.
+      if (a.y < engine.groundY || b.y < engine.groundY) continue;
+      const distance = Math.hypot(b.x - a.x, b.y - a.y);
+      if (!i) drawStamp(b.x, b.y, bladeHeight, opts, rnd, light, moss, 0);
+      for (let d = spacing - remaining; d <= distance; d += spacing) {
+        const t = d / distance;
+        drawStamp(lerp(a.x, b.x, t), lerp(a.y, b.y, t),
+          bladeHeight * (1 - filling * 0.35), opts, rnd, light, moss, 0);
+      }
+      remaining = (remaining + distance) % spacing;
+    }
+  }
+
+  function saveSnapshot() {
+    snapshot.width = ctx.canvas.width;
+    snapshot.height = ctx.canvas.height;
+    snapshotCtx.drawImage(ctx.canvas, 0, 0);
+  }
+
+  function redraw() {
+    ctx.clearRect(0, 0, engine.width, engine.height);
+    collectingTips = new Map();
+    for (const stroke of strokes) renderStroke(stroke);
+    grassTips = collectingTips;
+    collectingTips = null;
+    flowers = flowers.filter((flower) => grassTips.has(flower.target));
+    saveSnapshot();
+    if (activeStroke) renderStroke(activeStroke);
+    renderFlowers();
+    engine.notifyLayer('folliage');
+    dirty = false;
+  }
+
+  function appendPoint(pos) {
+    const p = { x: clamp(pos.x, 0, engine.width), y: clamp(pos.y, 0, engine.height - 0.5) };
+    const last = activeStroke.points[activeStroke.points.length - 1];
+    if (Math.hypot(p.x - last.x * engine.width, p.y - last.y * engine.height) < 2) return;
+    activeStroke.points.push({ x: p.x / engine.width, y: p.y / engine.height });
+    dirty = true;
+  }
+
+  function finishStroke(pos, event) {
+    if (!activeStroke) return;
+    if (event?.type === 'pointercancel') {
+      activeStroke = null;
+      redraw();
+      return;
+    }
+    if (pos) appendPoint(pos);
+    strokes.push(activeStroke);
+    activeStroke = null;
+    redraw();
+  }
+
+  engine.on('skychange', redraw);
+  engine.registerTool('folliage', {
+    label: 'Folliage',
+    hint: 'Start on the ground • Pull up for grass • Add a Wildflower Shower in properties',
+    onPointerDown(pos, event) {
+      if (event.button !== 0 || pos.y < engine.groundY - 3) return;
+      activeStroke = {
+        id: nextStrokeId++,
+        seed: Math.floor(Math.random() * 4294967296), settings: { ...settings },
+        points: [{ x: clamp(pos.x, 0, engine.width) / engine.width,
+          y: clamp(pos.y, engine.groundY, engine.height - 0.5) / engine.height }]
+      };
+      dirty = true;
+    },
+    onPointerMove(pos) {
+      if (activeStroke) appendPoint(pos);
+    },
+    onPointerUp: finishStroke,
+    onDeactivate() { finishStroke(); },
+    onResize: redraw,
+    onReset() {
+      strokes = [];
+      flowers = [];
+      activeStroke = null;
+      redraw();
+    },
+    setSettings(patch) {
+      for (const [key, bounds] of Object.entries(limits)) {
+        const value = Number(patch[key]);
+        if (patch[key] != null && Number.isFinite(value)) settings[key] = clamp(value, ...bounds);
+      }
+      settings.octaves = Math.round(settings.octaves);
+    },
+    actions: {
+      wildflowerShower,
+      clearFlowers() { flowers = []; dirty = true; },
+      undoStroke() { activeStroke = null; strokes.pop(); redraw(); },
+      clearCover() { activeStroke = null; strokes = []; redraw(); }
+    },
+    tick(time) {
+      const delta = lastTime == null ? 0 : Math.min(0.05, Math.max(0, (time - lastTime) / 1000));
+      lastTime = time;
+      const falling = flowers.filter((flower) => flower.progress < 1);
+      let masks = null;
+      for (const flower of falling) {
+        flower.progress += delta / flower.duration;
+        if (flower.progress >= 1) {
+          masks ||= treeMasks();
+          const tip = grassTips.get(flower.target);
+          if (!tip || !treeFree(tip, flower.size, masks)) flower.remove = true;
+        }
+      }
+      flowers = flowers.filter((flower) => !flower.remove);
+      if (!dirty && !falling.length) return;
+      ctx.clearRect(0, 0, engine.width, engine.height);
+      ctx.drawImage(snapshot, 0, 0);
+      if (activeStroke) renderStroke(activeStroke);
+      renderFlowers();
+      engine.notifyLayer('folliage');
+      dirty = false;
+    }
+  });
+})();
