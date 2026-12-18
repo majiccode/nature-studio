@@ -2,6 +2,7 @@
   const container = document.getElementById('canvas-container');
   const layerConfig = [
     { name: 'bg', id: 'bgCanvas' },
+    { name: 'cloud', id: 'cloudCanvas' },
     { name: 'wood', id: 'woodCanvas' },
     { name: 'leaf', id: 'leafCanvas' },
     { name: 'folliage', id: 'folliageCanvas' }
@@ -533,6 +534,7 @@
       hdr.markDirty('wood');
       hdr.markDirty('leaf');
       hdr.markDirty('folliage');
+      hdr.markDirty('cloud');
     }
 
     drawBackground();
@@ -589,6 +591,7 @@
       hdr.markDirty('wood');
       hdr.markDirty('leaf');
       hdr.markDirty('folliage');
+      hdr.markDirty('cloud');
     }
     for (const tool of tools.values()) tool.onReset?.(api);
   }
@@ -596,7 +599,7 @@
   function exportPNG(filename = 'painted-tree.png') {
     let url;
     if (hdr && glCanvas) {
-      hdr.render({ wood: layers.wood.canvas, leaf: layers.leaf.canvas, folliage: layers.folliage.canvas });
+      hdr.render({ cloud: layers.cloud.canvas, wood: layers.wood.canvas, leaf: layers.leaf.canvas, folliage: layers.folliage.canvas });
       url = glCanvas.toDataURL('image/png');
     } else {
       const out = document.createElement('canvas');
@@ -696,7 +699,7 @@
       tool.tick?.(time, api);
     }
     if (hdr) {
-      hdr.render({ wood: layers.wood.canvas, leaf: layers.leaf.canvas, folliage: layers.folliage.canvas });
+      hdr.render({ cloud: layers.cloud.canvas, wood: layers.wood.canvas, leaf: layers.leaf.canvas, folliage: layers.folliage.canvas });
     }
     requestAnimationFrame(frame);
   }

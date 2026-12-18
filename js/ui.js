@@ -40,6 +40,14 @@
   let cameraPanelOpen = false;
   const folliagePanel = document.getElementById('folliagePanel');
   let folliagePanelOpen = false;
+  const cloudPanel = document.getElementById('cloudPanel');
+  let cloudPanelOpen = false;
+
+  function setCloudPanel(open) {
+    cloudPanelOpen = Boolean(open);
+    cloudPanel.classList.toggle('open', cloudPanelOpen);
+    cloudPanel.setAttribute('aria-hidden', String(!cloudPanelOpen));
+  }
 
   function setFolliagePanel(open) {
     folliagePanelOpen = Boolean(open);
@@ -89,13 +97,19 @@
   function selectTool(tool) {
     engine.setActiveTool(tool);
     setFolliagePanel(tool === 'folliage');
+    setCloudPanel(tool === 'cloud');
     toolButtons.forEach((btn) => {
       const on = btn.dataset.tool === tool;
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-pressed', String(on));
     });
 
-    if (tool === 'folliage') {
+    if (tool === 'cloud') {
+      applyCloudSettings();
+      setPanel(false);
+      setSkyPanel(false);
+      setCameraPanel(false);
+    } else if (tool === 'folliage') {
       applyFolliageSettings();
       setPanel(false);
       setSkyPanel(false);
@@ -126,7 +140,9 @@
     btn.addEventListener('click', () => {
       const tool = btn.dataset.tool;
       if (engine.activeToolId === tool) {
-        if (tool === 'folliage') {
+        if (tool === 'cloud') {
+          setCloudPanel(!cloudPanelOpen);
+        } else if (tool === 'folliage') {
           setFolliagePanel(!folliagePanelOpen);
         } else if (tool === 'sky') {
           setSkyPanel(!skyPanelOpen);
@@ -148,6 +164,7 @@
   document.getElementById('closeFolliagePanel').addEventListener('click', () => {
     setFolliagePanel(false);
   });
+  document.getElementById('closeCloudPanel').addEventListener('click', () => setCloudPanel(false));
 
   closeSkyPanelBtn.addEventListener('click', () => {
     setSkyPanel(false);
@@ -159,6 +176,7 @@
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      setCloudPanel(false);
       setFolliagePanel(false);
       setPanel(false);
       setSkyPanel(false);
@@ -218,6 +236,25 @@
   document.getElementById('clearFlowersBtn').addEventListener('click', () => engine.runAction('clearFlowers'));
   document.getElementById('undoFolliageBtn').addEventListener('click', () => engine.runAction('undoStroke'));
   document.getElementById('clearFolliageBtn').addEventListener('click', () => engine.runAction('clearCover'));
+
+  // Cloud brush controls
+  const cloudInputs = Array.from(document.querySelectorAll('[data-cloud]'));
+  function applyCloudSettings() {
+    if (engine.activeToolId !== 'cloud') return;
+    engine.setSettings(Object.fromEntries(cloudInputs.map((input) => [input.dataset.cloud, Number(input.value)])));
+  }
+  cloudInputs.forEach((input) => {
+    const sync = () => {
+      const value = Number(input.value);
+      document.getElementById(`${input.id}Value`).textContent = input.dataset.cloud === 'size'
+        ? `${value} px` : input.dataset.cloud === 'octaves' ? String(value) : `${Math.round(value * 100)}%`;
+      applyCloudSettings();
+    };
+    input.addEventListener('input', sync);
+    sync();
+  });
+  document.getElementById('undoCloudBtn').addEventListener('click', () => engine.runAction('undoStroke'));
+  document.getElementById('clearCloudsBtn').addEventListener('click', () => engine.runAction('clearClouds'));
 
   // Sky / environment controls
   function formatHour(hour) {

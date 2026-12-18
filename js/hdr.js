@@ -58,6 +58,7 @@ uniform vec4 uSun; // x, y, radius, intensity
 uniform float uGlowAmt;
 uniform float uStars;
 uniform sampler2D uWood;
+uniform sampler2D uCloud;
 uniform sampler2D uLeaf;
 uniform sampler2D uFolliage;
 
@@ -131,6 +132,8 @@ void main() {
   }
 
   // Composite the 8-bit brush layers in linear light
+  vec4 cloud = texture(uCloud, screenUv);
+  color = mix(color, toLinear(cloud.rgb), cloud.a);
   vec4 wood = texture(uWood, screenUv);
   color = mix(color, toLinear(wood.rgb), wood.a);
   vec4 leaf = texture(uLeaf, screenUv);
@@ -383,6 +386,7 @@ void main() {
       'uGlowAmt',
       'uStars',
       'uWood',
+      'uCloud',
       'uLeaf',
       'uFolliage'
     ]);
@@ -397,8 +401,8 @@ void main() {
     const effectU = uniforms(effectProg, ['uTex', 'uRes', 'uType', 'uParam', 'uSeed']);
 
     // Source layer textures (updated from the 2D canvases)
-    const layerTex = { wood: null, leaf: null, folliage: null };
-    const layerDirty = { wood: true, leaf: true, folliage: true };
+    const layerTex = { cloud: null, wood: null, leaf: null, folliage: null };
+    const layerDirty = { cloud: true, wood: true, leaf: true, folliage: true };
 
     // Ordered post-effect stack (controlled by the Camera tool)
     const camera = {
@@ -503,6 +507,7 @@ void main() {
       };
 
       // Allocate the brush textures once; uploads use texSubImage2D
+      layerTex.cloud = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
       layerTex.wood = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
       layerTex.leaf = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
       layerTex.folliage = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
@@ -558,6 +563,7 @@ void main() {
       if (!targets) return;
 
       if (layerDirty.wood && sources.wood) uploadLayer('wood', sources.wood);
+      if (layerDirty.cloud && sources.cloud) uploadLayer('cloud', sources.cloud);
       if (layerDirty.leaf && sources.leaf) uploadLayer('leaf', sources.leaf);
       if (layerDirty.folliage && sources.folliage) uploadLayer('folliage', sources.folliage);
 
@@ -596,6 +602,9 @@ void main() {
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, layerTex.folliage);
       gl.uniform1i(sceneU.uFolliage, 2);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, layerTex.cloud);
+      gl.uniform1i(sceneU.uCloud, 3);
 
       gl.uniform2f(sceneU.uRes, width, height);
       gl.uniform1f(sceneU.uGroundFrac, groundFrac);

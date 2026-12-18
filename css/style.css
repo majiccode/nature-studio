@@ -402,6 +402,10 @@ canvas {
   pointer-events: none;
 }
 
+#cloudCanvas {
+  pointer-events: none;
+}
+
 #glCanvas {
   display: none;
 }
@@ -411,6 +415,7 @@ canvas {
 }
 
 .hdr #bgCanvas,
+.hdr #cloudCanvas,
 .hdr #woodCanvas,
 .hdr #folliageCanvas,
 .hdr #leafCanvas {
