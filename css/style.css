@@ -1,0 +1,241 @@
+:root {
+  --bg: #181a1f;
+  --panel: #22252c;
+  --border: #323642;
+  --text: #e6e8ee;
+  --muted: #9aa0ae;
+  --accent: #58a6ff;
+  --accent-hover: #79b8ff;
+  --leaf-btn: #3fb950;
+  --leaf-btn-hover: #56d364;
+}
+* {
+  box-sizing: border-box;
+  user-select: none;
+}
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  display: flex;
+  flex-direction: row;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* Palette sidebar */
+#palette {
+  position: relative;
+  width: 56px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 8px;
+  gap: 10px;
+  z-index: 20;
+  flex-shrink: 0;
+}
+.palette-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #2c303a;
+  color: var(--muted);
+  font-size: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s;
+  gap: 4px;
+}
+.palette-btn:hover {
+  background: #363b47;
+  border-color: #4b5263;
+  color: var(--text);
+}
+.palette-btn.active {
+  background: var(--accent);
+  color: #0d1117;
+  border-color: var(--accent);
+}
+.palette-btn .icon {
+  font-size: 20px;
+}
+.palette-btn .label {
+  display: none;
+  font-size: 10px;
+  line-height: 1;
+}
+
+/* Pull-out tool menu */
+.tool-menu {
+  position: absolute;
+  left: 100%;
+  top: 0;
+  bottom: 0;
+  width: 260px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 10px;
+  overflow-y: auto;
+  transform: translateX(-10px);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+  z-index: 15;
+  box-shadow: 4px 0 12px rgba(0,0,0,0.35);
+}
+.tool-menu.open {
+  transform: translateX(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+.menu-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.menu-actions {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.menu-actions button {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+}
+
+/* Shell & header */
+#shell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  z-index: 10;
+  flex-shrink: 0;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.3px;
+  margin-right: 8px;
+  color: #fff;
+}
+.brand-logo {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.copyright {
+  font-size: 11px;
+  color: var(--muted);
+  margin-right: 16px;
+  white-space: nowrap;
+}
+.spacer {
+  flex: 1;
+}
+
+/* Controls (now live in the palette menu) */
+.control-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+}
+label {
+  color: var(--muted);
+  font-weight: 500;
+}
+input[type="range"] {
+  width: 85px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+select, button {
+  background: #2c303a;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+button:hover, select:hover {
+  background: #363b47;
+  border-color: #4b5263;
+}
+button.primary {
+  background: var(--leaf-btn);
+  color: #0d1117;
+  border-color: var(--leaf-btn);
+}
+button.primary:hover {
+  background: var(--leaf-btn-hover);
+}
+button.active {
+  background: var(--accent);
+  color: #0d1117;
+  border-color: var(--accent);
+}
+
+/* Canvas */
+#canvas-container {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  cursor: crosshair;
+}
+canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+#hint {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(24, 26, 31, 0.82);
+  border: 1px solid var(--border);
+  padding: 6px 14px;
+  border-radius: 20px;
+  font-size: 12px;
+  color: var(--muted);
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}

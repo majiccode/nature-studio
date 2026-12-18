@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Natural Studio</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<aside id="palette">
+  <button id="treeToolBtn" class="palette-btn active" title="Tree tool" aria-pressed="true">
+    <span class="icon">🌳</span>
+    <span class="label">Tree</span>
+  </button>
+  <div id="treeMenu" class="tool-menu open">
+    <div class="menu-section">
+      <div class="control-group">
+        <label for="thickness">Trunk Scale</label>
+        <input type="range" id="thickness" min="0.5" max="2.2" step="0.1" value="1.1">
+      </div>
+      <div class="control-group">
+        <label for="organic">Organic Wiggle</label>
+        <input type="range" id="organic" min="0" max="2.0" step="0.1" value="0.9">
+      </div>
+      <div class="control-group">
+        <label for="barkStyle">Bark</label>
+        <select id="barkStyle">
+          <option value="oak">Warm Oak</option>
+          <option value="birch">Silver Birch</option>
+          <option value="redwood">Redwood</option>
+          <option value="dark">Ancient Ebony</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label for="foliagePalette">Foliage</label>
+        <select id="foliagePalette">
+          <option value="summer">Lush Summer</option>
+          <option value="autumn">Autumn Harvest</option>
+          <option value="sakura">Cherry Blossom</option>
+          <option value="meadow">Mixed Meadow</option>
+        </select>
+      </div>
+    </div>
+    <div class="menu-actions">
+      <button id="showerBtn" class="primary">Leaf Shower</button>
+      <button id="windBtn">Wind Gust</button>
+      <button id="undoBtn">Undo Branch</button>
+      <button id="clearLeavesBtn">Clear Leaves</button>
+      <button id="clearAllBtn">Reset Canvas</button>
+      <button id="exportBtn">Save PNG</button>
+    </div>
+  </div>
+</aside>
+
+<div id="shell">
+  <header>
+    <div class="brand">
+      <svg class="brand-logo" viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#58a6ff" d="M12 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 13c-4.42 0-8 3.58-8 8h2c0-3.31 2.69-6 6-6s6 2.69 6 6h2c0-4.42-3.58-8-8-8zm0 14.5c-2.48 0-4.5-2.02-4.5-4.5S9.52 12 12 12s4.5 2.02 4.5 4.5S14.48 21 12 21z"/>
+        <path fill="#3fb950" d="M12 21a1 1 0 01-1-1v-4a1 1 0 112 0v4a1 1 0 01-1 1z"/>
+      </svg>
+      <span>Nature Studio</span>
+    </div>
+    <div class="spacer"></div>
+    <div class="copyright">© Paul Adams</div>
+  </header>
+
+  <div id="canvas-container">
+    <canvas id="bgCanvas"></canvas>
+    <canvas id="woodCanvas"></canvas>
+    <canvas id="leafCanvas"></canvas>
+    <div id="hint">Click and drag upward from the ground to paint trunks & limbs, then trigger Leaf Shower</div>
+  </div>
+</div>
+
+<script src="js/tree.js"></script>
+</body>
+</html>
