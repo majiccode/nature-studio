@@ -28,6 +28,8 @@
     <div class="topbar-actions" role="toolbar" aria-label="Canvas actions">
       <button id="topbarSaveBtn" class="topbar-btn accent">Save PNG</button>
       <button id="topbarResetBtn" class="topbar-btn">Reset Canvas</button>
+      <button id="showSceneBtn" class="topbar-btn" title="Fit the entire landscape in the view">Show Entire Scene</button>
+      <span id="zoomValue" class="zoom-value" aria-label="Scene zoom" title="Scroll or pinch to zoom · Cmd/Ctrl + drag to pan">100%</span>
     </div>
     <div class="spacer"></div>
     <div id="status" class="status idle">
@@ -85,6 +87,7 @@
       <canvas id="woodCanvas"></canvas>
       <canvas id="leafCanvas"></canvas>
       <canvas id="folliageCanvas"></canvas>
+      <canvas id="viewCanvas" aria-label="Landscape drawing canvas. Scroll or pinch to zoom. Hold Command or Control and drag to pan."></canvas>
       <div id="hint">Select a brush on the left to begin</div>
     </main>
 

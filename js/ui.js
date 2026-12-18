@@ -495,6 +495,14 @@
     engine.resetCanvas();
   });
 
+  document.getElementById('showSceneBtn').addEventListener('click', () => engine.showEntireScene());
+  function syncZoom() {
+    const view = engine.getViewState();
+    document.getElementById('zoomValue').textContent = `${Math.round(view.zoom * 100)}%`;
+  }
+  engine.on('viewchange', syncZoom);
+  syncZoom();
+
   // Initial state: no brush selected
   selectTool(null);
 })();

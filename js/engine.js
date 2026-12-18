@@ -19,7 +19,8 @@
     window.NatureHDR && glCanvas ? window.NatureHDR.create(glCanvas) : null;
   if (hdr) container.classList.add('hdr');
 
-  const inputCanvas = layers.leaf.canvas;
+  const inputCanvas = document.getElementById('viewCanvas');
+  const viewCtx = inputCanvas.getContext('2d');
   const tools = new Map();
   const listeners = new Map();
 
@@ -28,6 +29,54 @@
   let height = 0;
   let groundY = 0;
   let pointerActive = false;
+  let drawingPointer = null;
+  let viewportWidth = 0;
+  let viewportHeight = 0;
+  const view = { zoom: 1, x: 0, y: 0 };
+  const touches = new Map();
+  let pan = null;
+  let pinch = null;
+
+  function fitZoom() {
+    return Math.min(viewportWidth / width, viewportHeight / height);
+  }
+
+  function updateView() {
+    const scaledWidth = width * view.zoom;
+    const scaledHeight = height * view.zoom;
+    view.x = scaledWidth <= viewportWidth ? (viewportWidth - scaledWidth) / 2
+      : clamp(view.x, viewportWidth - scaledWidth, 0);
+    view.y = scaledHeight <= viewportHeight ? (viewportHeight - scaledHeight) / 2
+      : clamp(view.y, viewportHeight - scaledHeight, 0);
+    emit('viewchange', { ...view, fit: fitZoom() });
+  }
+
+  function showEntireScene() {
+    view.zoom = fitZoom();
+    view.x = (viewportWidth - width * view.zoom) / 2;
+    view.y = (viewportHeight - height * view.zoom) / 2;
+    updateView();
+  }
+
+  function zoomAt(zoom, x, y) {
+    const worldX = (x - view.x) / view.zoom;
+    const worldY = (y - view.y) / view.zoom;
+    view.zoom = clamp(zoom, fitZoom(), Math.max(8, fitZoom()));
+    view.x = x - worldX * view.zoom;
+    view.y = y - worldY * view.zoom;
+    updateView();
+  }
+
+  function renderView() {
+    viewCtx.setTransform(1, 0, 0, 1, 0, 0);
+    viewCtx.fillStyle = '#101711';
+    viewCtx.fillRect(0, 0, inputCanvas.width, inputCanvas.height);
+    viewCtx.save();
+    viewCtx.setTransform(view.zoom, 0, 0, view.zoom, view.x, view.y);
+    if (hdr) viewCtx.drawImage(glCanvas, 0, 0);
+    else for (const { canvas } of Object.values(layers)) viewCtx.drawImage(canvas, 0, 0);
+    viewCtx.restore();
+  }
 
   // Sky / atmosphere state. The rendered gradients and the tree lighting are
   // both derived from these values, so the whole scene stays consistent.
@@ -520,8 +569,27 @@
 
   function resize() {
     const rect = container.getBoundingClientRect();
-    width = rect.width;
-    height = rect.height;
+    const wasFit = !width || Math.abs(view.zoom - fitZoom()) < 0.0001;
+    const centerX = (viewportWidth / 2 - view.x) / view.zoom;
+    const centerY = (viewportHeight / 2 - view.y) / view.zoom;
+    viewportWidth = Math.max(1, Math.round(rect.width));
+    viewportHeight = Math.max(1, Math.round(rect.height));
+    inputCanvas.width = viewportWidth;
+    inputCanvas.height = viewportHeight;
+    if (width) {
+      if (wasFit) showEntireScene();
+      else {
+        view.zoom = Math.max(fitZoom(), view.zoom);
+        view.x = viewportWidth / 2 - centerX * view.zoom;
+        view.y = viewportHeight / 2 - centerY * view.zoom;
+        updateView();
+      }
+      return;
+    }
+    // Keep a larger, fixed world independent of the window and view camera.
+    const worldScale = Math.min(3, 4096 / Math.max(viewportWidth, viewportHeight));
+    width = Math.round(viewportWidth * worldScale);
+    height = Math.round(viewportHeight * worldScale);
     groundY = height * 0.86;
 
     for (const { canvas } of Object.values(layers)) {
@@ -540,20 +608,46 @@
     drawBackground();
     emit('resize', api);
     for (const tool of tools.values()) tool.onResize?.(api);
+    showEntireScene();
   }
 
   function getPos(e) {
     const rect = inputCanvas.getBoundingClientRect();
     return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top
+      x: (e.clientX - rect.left - view.x) / view.zoom,
+      y: (e.clientY - rect.top - view.y) / view.zoom
     };
   }
 
   inputCanvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    try { inputCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+    if (e.pointerType === 'touch') {
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size >= 2) {
+        cancelDrawing(e);
+        pan = null;
+        const [a, b] = Array.from(touches.values());
+        const rect = inputCanvas.getBoundingClientRect();
+        const x = (a.x + b.x) / 2 - rect.left;
+        const y = (a.y + b.y) / 2 - rect.top;
+        pinch = { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+          zoom: view.zoom, worldX: (x - view.x) / view.zoom, worldY: (y - view.y) / view.zoom };
+        return;
+      }
+    }
+    if (e.metaKey || e.ctrlKey) {
+      pan = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, viewX: view.x, viewY: view.y };
+      container.classList.add('panning');
+      return;
+    }
+    const pos = getPos(e);
+    if (pos.x < 0 || pos.y < 0 || pos.x > width || pos.y > height) return;
     const tool = api.activeTool;
     if (!tool || tool.nonBrush) return;
     pointerActive = true;
+    drawingPointer = e.pointerId;
     try {
       inputCanvas.setPointerCapture?.(e.pointerId);
     } catch (_) {}
@@ -561,6 +655,24 @@
   });
 
   inputCanvas.addEventListener('pointermove', (e) => {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch) {
+      if (touches.size < 2) return;
+      const [a, b] = Array.from(touches.values());
+      const rect = inputCanvas.getBoundingClientRect();
+      view.zoom = clamp(pinch.zoom * Math.hypot(a.x - b.x, a.y - b.y) / pinch.distance, fitZoom(), Math.max(8, fitZoom()));
+      view.x = (a.x + b.x) / 2 - rect.left - pinch.worldX * view.zoom;
+      view.y = (a.y + b.y) / 2 - rect.top - pinch.worldY * view.zoom;
+      updateView();
+      return;
+    }
+    if (pan?.pointerId === e.pointerId) {
+      view.x = pan.viewX + e.clientX - pan.x;
+      view.y = pan.viewY + e.clientY - pan.y;
+      updateView();
+      return;
+    }
+    if (drawingPointer != null && drawingPointer !== e.pointerId) return;
     const tool = api.activeTool;
     if (!tool || tool.nonBrush) return;
     if (!pointerActive && !tool.onPointerMove) return;
@@ -568,9 +680,20 @@
   });
 
   function endPointer(e) {
+    touches.delete(e.pointerId);
+    if (pinch) {
+      if (!touches.size) pinch = null;
+      return;
+    }
+    if (pan?.pointerId === e.pointerId) {
+      pan = null;
+      container.classList.remove('panning');
+      return;
+    }
     const tool = api.activeTool;
-    if (!pointerActive) return;
+    if (!pointerActive || drawingPointer !== e.pointerId) return;
     pointerActive = false;
+    drawingPointer = null;
     try {
       if (inputCanvas.hasPointerCapture?.(e.pointerId)) {
         inputCanvas.releasePointerCapture(e.pointerId);
@@ -582,7 +705,41 @@
   inputCanvas.addEventListener('pointerup', endPointer);
   inputCanvas.addEventListener('pointercancel', endPointer);
 
+  function cancelDrawing(e) {
+    if (!pointerActive) return;
+    pointerActive = false;
+    drawingPointer = null;
+    api.activeTool?.onPointerUp?.(getPos(e), { type: 'pointercancel' });
+  }
+
+  inputCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (pointerActive || pan || pinch) return;
+    const rect = inputCanvas.getBoundingClientRect();
+    const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewportHeight : 1);
+    zoomAt(view.zoom * Math.exp(-clamp(delta, -250, 250) * (e.ctrlKey ? 0.01 : 0.002)),
+      e.clientX - rect.left, e.clientY - rect.top);
+  }, { passive: false });
+
+  // Safari sends native trackpad pinch as GestureEvents instead of wheel.
+  let gestureZoom = null;
+  inputCanvas.addEventListener('gesturestart', (e) => {
+    e.preventDefault();
+    cancelDrawing(e);
+    gestureZoom = view.zoom;
+  }, { passive: false });
+  inputCanvas.addEventListener('gesturechange', (e) => {
+    e.preventDefault();
+    if (gestureZoom == null) return;
+    const rect = inputCanvas.getBoundingClientRect();
+    zoomAt(gestureZoom * e.scale, e.clientX - rect.left, e.clientY - rect.top);
+  }, { passive: false });
+  inputCanvas.addEventListener('gestureend', (e) => { e.preventDefault(); gestureZoom = null; });
+  inputCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
   function resetCanvas() {
+    pointerActive = false;
+    drawingPointer = null;
     for (const [name, { ctx }] of Object.entries(layers)) {
       if (name === 'bg') continue;
       ctx.clearRect(0, 0, width, height);
@@ -597,24 +754,15 @@
   }
 
   function exportPNG(filename = 'painted-tree.png') {
-    let url;
+    for (const tool of tools.values()) tool.tick?.(performance.now(), api);
     if (hdr && glCanvas) {
       hdr.render({ cloud: layers.cloud.canvas, wood: layers.wood.canvas, leaf: layers.leaf.canvas, folliage: layers.folliage.canvas });
-      url = glCanvas.toDataURL('image/png');
-    } else {
-      const out = document.createElement('canvas');
-      out.width = width;
-      out.height = height;
-      const ctx = out.getContext('2d');
-      for (const { canvas } of Object.values(layers)) {
-        ctx.drawImage(canvas, 0, 0);
-      }
-      url = out.toDataURL('image/png');
     }
+    renderView();
 
     const link = document.createElement('a');
     link.download = filename;
-    link.href = url;
+    link.href = inputCanvas.toDataURL('image/png');
     link.click();
   }
 
@@ -653,6 +801,7 @@
       const prev = api.activeTool;
       prev?.onDeactivate?.(api);
       pointerActive = false;
+      drawingPointer = null;
       activeToolId = nextId;
       container.classList.toggle('brush-active', Boolean(next) && !next.nonBrush);
       next?.onActivate?.(api);
@@ -679,6 +828,8 @@
     setCamera,
     getCameraState,
     notifyLayer,
+    showEntireScene,
+    getViewState: () => ({ ...view, width: viewportWidth, height: viewportHeight, fit: fitZoom() }),
 
     // Colour helpers shared with the brushes
     mixColor,
@@ -701,6 +852,7 @@
     if (hdr) {
       hdr.render({ cloud: layers.cloud.canvas, wood: layers.wood.canvas, leaf: layers.leaf.canvas, folliage: layers.folliage.canvas });
     }
+    renderView();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

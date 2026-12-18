@@ -1475,10 +1475,10 @@
     drawGuidePreview(currentStroke);
   }
 
-  function finishStroke() {
+  function finishStroke(pos, event) {
     if (!isDrawing) return;
     isDrawing = false;
-    if (currentStroke && currentStroke.length >= 2) {
+    if (event?.type !== 'pointercancel' && currentStroke && currentStroke.length >= 2) {
       const branch = morphStrokeToBranch(currentStroke);
       if (branch) {
         branches.push(branch);

@@ -388,6 +388,30 @@ button {
   cursor: crosshair;
 }
 
+#canvas-container > canvas:not(#viewCanvas) {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+#canvas-container.panning {
+  cursor: grabbing;
+}
+
+.zoom-value {
+  min-width: 42px;
+  font-size: 10px;
+  color: var(--muted);
+  text-align: center;
+}
+
+@media (max-width: 1100px) {
+  .brand-sub,
+  .copyright,
+  .status {
+    display: none;
+  }
+}
+
 canvas {
   position: absolute;
   top: 0;
