@@ -437,7 +437,13 @@
     { id: 'chromatic', label: 'Chromatic Aberration', defaultParam: 0.25 },
     { id: 'saturation', label: 'Saturation', defaultParam: 0.55 },
     { id: 'contrast', label: 'Contrast', defaultParam: 0.5 },
-    { id: 'warm', label: 'Warm Grade', defaultParam: 0.4 }
+    { id: 'warm', label: 'Warm Grade', defaultParam: 0.4 },
+    { id: 'watercolour', label: 'Watercolour', defaultParam: 0.65 },
+    { id: 'oil', label: 'Oil Painting', defaultParam: 0.7 },
+    { id: 'pointillism', label: 'Pointillism', defaultParam: 0.75 },
+    { id: 'halftone', label: 'Halftone', defaultParam: 0.7 },
+    { id: 'pencil', label: 'Pencil Drawing', defaultParam: 0.85 },
+    { id: 'bokeh', label: 'Bokeh', defaultParam: 0.4 }
   ];
 
   const effectById = (id) => EFFECT_DEFS.find((def) => def.id === id);
@@ -454,6 +460,13 @@
       effects: cameraEffects.map((effect) => ({ ...effect }))
     });
   }
+
+  engine.on('scenerestore', () => {
+    const state = engine.getCameraState();
+    cameraBypass = state.bypass;
+    cameraEffects = state.effects;
+    renderEffectList();
+  });
 
   function renderAddOptions() {
     const used = new Set(cameraEffects.map((effect) => effect.id));

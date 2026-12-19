@@ -278,6 +278,25 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+vec3 sampleClamped(vec2 uv) { return texture(uTex, clamp(uv, vec2(0.0), vec2(1.0))).rgb; }
+
+vec3 softPaint(vec2 uv, float radius) {
+  vec2 texel = vec2(radius) / uRes;
+  vec3 center = sampleClamped(uv);
+  vec3 sum = center * 2.0;
+  float weights = 2.0;
+  for (int i = 0; i < 8; i++) {
+    float angle = float(i) * 0.785398163;
+    vec3 color = sampleClamped(uv + vec2(cos(angle), sin(angle)) * texel);
+    float weight = exp(-dot(color - center, color - center) * 18.0);
+    sum += color * weight;
+    weights += weight;
+  }
+  return sum / weights;
+}
+
 void main() {
   vec3 c = texture(uTex, vUv).rgb;
   float p = clamp(uParam, 0.0, 1.0);
@@ -316,6 +335,82 @@ void main() {
     c.g = c.g * (1.0 + 0.05 * p);
     c.b = c.b * (1.0 - 0.18 * p);
     c.b += (1.0 - lum) * 0.04 * p;
+  } else if (uType == 6) {
+    vec2 px = vUv * uRes;
+    vec2 pigment = vec2(hash12(floor(px / 6.0)), hash12(floor(px / 6.0) + 17.0)) - 0.5;
+    vec3 wash = softPaint(vUv + pigment * p * 2.0 / uRes, 1.0 + p * 4.0);
+    float paper = hash12(floor(px)) * 0.045 + hash12(floor(px / 3.0)) * 0.025;
+    float edge = length(c - wash);
+    wash = mix(wash, vec3(0.98, 0.965, 0.93), 0.08 + paper);
+    wash *= 1.0 - edge * 0.45;
+    c = mix(c, wash, p);
+  } else if (uType == 7) {
+    float radius = 1.5 + p * 5.0;
+    vec3 bestMean = c;
+    float bestVariance = 100.0;
+    for (int quadrant = 0; quadrant < 4; quadrant++) {
+      vec2 direction = vec2(quadrant % 2 == 0 ? -1.0 : 1.0, quadrant < 2 ? -1.0 : 1.0);
+      vec3 mean = vec3(0.0), squared = vec3(0.0);
+      for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) {
+        vec3 color = sampleClamped(vUv + vec2(float(x), float(y)) * direction * radius / (2.0 * uRes));
+        mean += color; squared += color * color;
+      }
+      mean /= 9.0;
+      float variance = dot(abs(squared / 9.0 - mean * mean), vec3(1.0));
+      if (variance < bestVariance) { bestVariance = variance; bestMean = mean; }
+    }
+    float canvas = (hash12(floor(vUv * uRes)) - 0.5) * 0.018;
+    c = mix(c, bestMean + canvas, p);
+  } else if (uType == 8) {
+    float spacing = 3.0 + p * 7.0;
+    vec2 px = vUv * uRes;
+    vec2 cell = floor(px / spacing);
+    vec2 offset = vec2(hash12(cell), hash12(cell + 13.0)) - 0.5;
+    vec2 center = (cell + 0.5 + offset * 0.4) * spacing;
+    vec3 pigment = sampleClamped(center / uRes);
+    float radius = spacing * (0.24 + (1.0 - luminance(pigment)) * 0.22);
+    float dotMask = 1.0 - smoothstep(radius - 0.6, radius + 0.6, distance(px, center));
+    vec3 paper = vec3(0.97, 0.955, 0.92);
+    c = mix(c, mix(paper, pigment * 0.88, dotMask), p);
+  } else if (uType == 9) {
+    float spacing = 3.5 + p * 6.5;
+    vec2 px = vUv * uRes;
+    float angle = 0.785398163;
+    mat2 rotate = mat2(cos(angle), -sin(angle), sin(angle), cos(angle));
+    vec2 grid = rotate * px / spacing;
+    vec2 center = floor(grid) + 0.5;
+    vec2 samplePx = transpose(rotate) * (center * spacing);
+    vec3 ink = sampleClamped(samplePx / uRes);
+    float darkness = 1.0 - luminance(ink);
+    float radius = sqrt(max(0.0, darkness)) * 0.62;
+    float dots = 1.0 - smoothstep(radius - 0.06, radius + 0.06, length(fract(grid) - 0.5));
+    vec3 print = mix(vec3(0.98, 0.965, 0.935), ink * 0.4, dots);
+    c = mix(c, print, p);
+  } else if (uType == 10) {
+    vec2 texel = 1.0 / uRes;
+    float center = luminance(c);
+    float blur = luminance(softPaint(vUv, 2.0 + p * 3.0));
+    float edgeX = luminance(sampleClamped(vUv + vec2(texel.x, 0.0))) - luminance(sampleClamped(vUv - vec2(texel.x, 0.0)));
+    float edgeY = luminance(sampleClamped(vUv + vec2(0.0, texel.y))) - luminance(sampleClamped(vUv - vec2(0.0, texel.y)));
+    float sketch = clamp(center / max(0.03, blur), 0.0, 1.0);
+    sketch -= length(vec2(edgeX, edgeY)) * 1.7;
+    vec2 px = vUv * uRes;
+    float hatch = smoothstep(0.68, 0.94, sin((px.x + px.y) * 1.5) * 0.5 + 0.5);
+    sketch -= hatch * (1.0 - center) * 0.16;
+    sketch -= hash12(floor(px)) * 0.035;
+    c = mix(c, vec3(clamp(sketch, 0.0, 1.0)) * vec3(0.97, 0.96, 0.93), p);
+  } else if (uType == 11) {
+    vec3 sum = c * 2.0;
+    float weightSum = 2.0;
+    float radius = 2.0 + p * 12.0;
+    for (int i = 0; i < 16; i++) {
+      float angle = float(i) * 2.39996323;
+      float distance = sqrt((float(i) + 0.5) / 16.0) * radius;
+      vec3 color = sampleClamped(vUv + vec2(cos(angle), sin(angle)) * distance / uRes);
+      float weight = 0.6 + pow(luminance(color), 4.0) * 3.0;
+      sum += color * weight; weightSum += weight;
+    }
+    c = mix(c, sum / weightSum, p * 0.85);
   }
 
   outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
@@ -327,7 +422,13 @@ void main() {
     chromatic: 2,
     saturation: 3,
     contrast: 4,
-    warm: 5
+    warm: 5,
+    watercolour: 6,
+    oil: 7,
+    pointillism: 8,
+    halftone: 9,
+    pencil: 10,
+    bokeh: 11
   };
 
   function compile(gl, type, src) {

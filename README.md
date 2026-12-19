@@ -18,7 +18,7 @@ A browser-based landscape painter with organic trees, wildflower meadows, reflec
 - **Layered terrain** — Shape the ground plane, choose soil colours, and draw distant ridgelines with atmospheric depth and surface texture.
 - **Rocks & water** — Scatter weathered, moss-covered boulders and paint reflective ponds, lakes, or winding streams with adjustable ripples.
 - **Sky & clouds** — Move from starry nights to sunrise and golden hour. Paint volumetric-looking clouds and adjust haze, sun glow, and exposure; scene lighting follows the sky.
-- **Camera effects** — Finish with an ordered stack of vignette, film grain, chromatic aberration, saturation, contrast, and warm grading, alongside HDR bloom and ACES tone mapping.
+- **Camera effects** — Finish with an ordered stack of vignette, film grain, chromatic aberration, saturation, contrast, warm grading, watercolour, oil painting, pointillism, halftone, pencil drawing, and bokeh, alongside HDR bloom and ACES tone mapping.
 - **Explore & export** — Zoom and pan around your landscape, fit the entire scene, and save the current view as a PNG.
 - **Seasonal cycles** — Deciduous leaves turn warm autumn colours and blow away, then bud again in spring. Wildflowers fall and return; pine foliage remains evergreen.
 - **Weather on the landscape** — Rain rings ripple across water, puddles collect and dry, and cold mornings frost the scene. Winter storms accumulate snow; dense summer storms bring lightning and occasional brief tree fires.
