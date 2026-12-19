@@ -28,7 +28,9 @@
         ['height', 'Height', 0.3, 2, 0.1, 1, '×'],
         ['ruggedness', 'Ruggedness', 0, 1, 0.05, 0.35, '%'],
         ['distance', 'Atmospheric Distance', 0, 1, 0.05, 0.55, '%'],
-        ['texture', 'Surface Texture', 0, 1, 0.05, 0.5, '%']
+        ['texture', 'Surface Texture', 0, 1, 0.05, 0.5, '%'],
+        ['forest', 'Distant Forests', 0, 1, 0.05, 0.45, '%'],
+        ['snowcaps', 'Snow-capped Peaks', 0, 1, 0.05, 0.25, '%']
       ],
       palettes: { green: 'Wooded Green', slate: 'Blue Slate', earth: 'Earth & Ochre' },
       note: 'Draw left or right to trace a distant ridge. Layer more ridges for depth. Settings apply to new ridges.'
@@ -181,6 +183,34 @@
       hillCtx.quadraticCurveTo(p.x + slope * 25, p.y + 80, p.x + slope * 60, engine.groundY);
       hillCtx.stroke();
     }
+    const rnd = random(stroke.seed);
+    const summit = Math.min(...ridge.map((p) => p.y));
+    const snowAmount = opts.snowcaps ?? 0.25;
+    const snowLine = summit + (engine.groundY - summit) * snowAmount * 0.55;
+    if (snowAmount > 0) {
+      hillCtx.fillStyle = lit('#edf3f4', 1, opts.distance * 0.6);
+      hillCtx.beginPath(); hillCtx.moveTo(left, 0); hillCtx.lineTo(right, 0);
+      for (let i = ridge.length - 1; i >= 0; i -= 3) {
+        const p = ridge[i];
+        hillCtx.lineTo(p.x, snowLine + (fbm(p.x / 45, 4, stroke.seed) - 0.5) * 35 + Math.sin(p.x / 17) * 5);
+      }
+      hillCtx.closePath(); hillCtx.fill();
+    }
+    hillCtx.fillStyle = lit('#233c2d', 0.65, opts.distance);
+    const forestAmount = opts.forest ?? 0.45;
+    for (let i = 2; i < ridge.length - 2; i += 3) {
+      if (rnd() > forestAmount) continue;
+      const p = ridge[i];
+      for (let row = 0; row < 3; row++) {
+        const y = p.y + 12 + row * (12 + rnd() * 18);
+        if (y < snowLine + 8 && snowAmount > 0 || y > engine.groundY) continue;
+        const size = (5 + rnd() * 10) * (1 - opts.distance * 0.65);
+        const x = p.x + (rnd() - 0.5) * 10;
+        hillCtx.beginPath(); hillCtx.moveTo(x, y - size);
+        hillCtx.lineTo(x + size * 0.38, y); hillCtx.lineTo(x - size * 0.38, y);
+        hillCtx.closePath(); hillCtx.fill();
+      }
+    }
     hillCtx.restore();
   }
   function renderHills() {
@@ -191,6 +221,7 @@
   }
 
   const rockCtx = engine.layers.rock.ctx;
+  const bankRock = document.createElement('canvas'), bankRockCtx = bankRock.getContext('2d');
   const rockWaterMask = document.createElement('canvas');
   rockWaterMask.width = 256; rockWaterMask.height = 128;
   const rockWaterCtx = rockWaterMask.getContext('2d', { willReadFrequently: true });
@@ -368,7 +399,18 @@
     }
     const light = engine.getLighting();
     reflectionRocks = rocks;
-    rocks.sort((a, b) => a.pos.y - b.pos.y).forEach((rock) => drawRock(rock.pos, rock.opts, rock.seed, light));
+    for (const rock of rocks.sort((a, b) => a.pos.y - b.pos.y)) {
+      if (rock.opts.bank) {
+        if (bankRock.width !== engine.width || bankRock.height !== engine.height) { bankRock.width = engine.width; bankRock.height = engine.height; }
+        bankRockCtx.clearRect(0, 0, engine.width, engine.height); bankRockCtx.drawImage(rockCtx.canvas, 0, 0);
+        rockCtx.clearRect(0, 0, engine.width, engine.height);
+        drawRock(rock.pos, rock.opts, rock.seed, light);
+        rockCtx.globalCompositeOperation = 'destination-out';
+        engine.getTool('tree')?.drawForegroundMask(rockCtx, rock.pos.y);
+        rockCtx.globalCompositeOperation = 'destination-over'; rockCtx.drawImage(bankRock, 0, 0);
+        rockCtx.globalCompositeOperation = 'source-over';
+      } else drawRock(rock.pos, rock.opts, rock.seed, light);
+    }
     engine.notifyLayer('rock');
   }
 
@@ -431,8 +473,10 @@
       const ny = Math.log(1 + depth * 2) * groundHeight / (scale * 0.32) + drift * 0.4;
       for (let x = 0; x < cols; x++) {
         const nx = (x - 1) / w * engine.width / (scale * perspective) + drift + wind * 0.08;
-        heights[y * cols + x] = waterNoise(nx, ny) * 0.9
-          + waterNoise(nx * 1.8 - drift * 0.3, ny * 1.8) * 0.1;
+        const bend = waterNoise(nx * 0.45 + 7, ny * 0.35 - drift * 0.15) * 0.3;
+        heights[y * cols + x] = waterNoise(nx + bend, ny) * 0.78
+          + waterNoise(nx * 1.8 - drift * 0.3, ny * 1.8 + bend) * 0.18
+          + waterNoise(nx * 3.6 + drift * 0.2, ny * 3.6) * 0.04;
       }
     }
     const tint = engine.parseColor({ blue: '#294956', teal: '#2a5149', brown: '#4a4e39' }[opts.palette]);
@@ -444,8 +488,9 @@
       const row = (y + 1) * cols;
       for (let x = 0; x < w; x++) {
         const calm = 0.35 + clamp(heights[row + x + 1] + 0.4, 0, 1) * 0.65;
-        const dx = (heights[row + x + 2] - heights[row + x]) * amplitude * 5 * calm;
-        const dy = (heights[(y + 2) * cols + x + 1] - heights[y * cols + x + 1]) * amplitude * 5 * calm;
+        const distanceScale = 0.45 + depth * 0.55;
+        const dx = (heights[row + x + 2] - heights[row + x]) * amplitude * 5 * calm * distanceScale;
+        const dy = (heights[(y + 2) * cols + x + 1] - heights[y * cols + x + 1]) * amplitude * 5 * calm * distanceScale;
         const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
         const viewAngle = clamp((0.24 + depth * 0.38 + dy * 0.25) * inv, 0.02, 1);
         const fresnel = opts.reflection * (0.55 + Math.pow(1 - viewAngle, 3) * 0.45);
@@ -462,6 +507,7 @@
         const sunPath = Math.exp(-Math.pow(((x + 0.5) / w - sky.sun.x) / (0.018 + depth * 0.09), 2));
         const shimmer = clamp(waterNoise(x * 0.17 + time * 0.8, y * 0.4 - time * 0.5) * 1.8 + 0.25, 0, 1);
         const crest = Math.pow(clamp(-dy * 1.2, 0, 1), 3) * opts.ripple;
+        const waveShade = clamp((-dx * light.dirX - dy * light.dirY) * 0.09, -0.07, 0.07);
         const trough = clamp(dy * 0.25, 0, 0.1) * opts.ripple;
         const index = (y * w + x) * 4;
         const maskX = clamp(Math.floor((x + 0.5) / w * depthMask.width), 0, depthMask.width - 1);
@@ -474,7 +520,7 @@
             lerp(reflectionData[i2 + c], reflectionData[i3 + c], tx), ty);
           const body = tint[c] * (0.7 + light.intensity * 0.55) * (1 - opts.depth * depth * 0.25);
           const base = lerp(body, haze[c], Math.pow(1 - depth, 4) * 0.2);
-          const surface = (base * (1 - fresnel) + reflected * fresnel) * (1 - trough)
+          const surface = (base * (1 - fresnel) + reflected * fresnel) * (1 - trough + waveShade)
             + sun[c] * glint * sunPath * light.intensity * (0.15 + amplitude * 1.6) * (0.35 + shimmer * 0.65)
             + (diffuse - 0.65) * 8 * amplitude
             + haze[c] * crest * (0.06 + light.intensity * 0.1);
@@ -647,6 +693,28 @@
     }
     engine.registerTool(id, {
       label: def.label, hint: def.hint,
+      serialize: () => ({ settings: { ...s.settings }, strokes: JSON.parse(JSON.stringify(s.strokes)) }),
+      restore(data) { Object.assign(s.settings, data.settings); s.strokes = data.strokes || []; s.current = null; redraw(); },
+      getObjects() {
+        return s.strokes.map((stroke, index) => {
+          const points = pointsOf(stroke), margin = (stroke.settings.size || 30) * 0.6;
+          return { id: index, label: def.label, depth: Math.max(...points.map((p) => p.y)),
+            x0: Math.min(...points.map((p) => p.x)) - margin, x1: Math.max(...points.map((p) => p.x)) + margin,
+            y0: Math.min(...points.map((p) => p.y)) - margin, y1: Math.max(...points.map((p) => p.y)) + margin };
+        });
+      },
+      transformObject(index, { dx = 0, dy = 0, scale = 1, x = 0, y = 0 }) {
+        const stroke = s.strokes[index]; if (!stroke) return;
+        for (const p of stroke.points) { p.x = (x + (p.x * engine.width - x) * scale + dx) / engine.width;
+          p.y = (y + (p.y * engine.height - y) * scale + dy) / engine.height; }
+        if (stroke.settings.size) stroke.settings.size *= scale;
+        redraw();
+      },
+      deleteObject(index) { s.strokes.splice(index, 1); redraw(); },
+      addStroke(points, patch = {}) {
+        s.strokes.push({ seed: Math.floor(Math.random() * 1000000), settings: { ...s.settings, ...patch },
+          points: points.map((p) => ({ x: p.x / engine.width, y: p.y / engine.height })) }); redraw();
+      },
       getWaterAnchors() {
         if (id !== 'water') return [];
         const anchors = [];
@@ -688,6 +756,7 @@
     if (hasWater()) { reflectionDirty = true; state.water.dirty = true; }
   });
   engine.on('layerchange', (name) => {
+    if (name === 'wood' && state.rock.strokes.some((stroke) => stroke.settings.bank)) state.rock.dirty = true;
     if (name !== 'water' && name !== 'snow' && hasWater()) { reflectionDirty = true; state.water.dirty = true; }
   });
   engine.on('beforeexport', () => {

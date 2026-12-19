@@ -48,6 +48,7 @@ uniform vec2 uRes;
 uniform vec2 uOutRes;
 uniform vec3 uView;
 uniform float uGroundFrac;
+uniform vec2 uTerrain;
 uniform vec3 uSky[4];
 uniform vec3 uGround[3];
 uniform vec3 uHaze;
@@ -62,6 +63,7 @@ uniform float uStars;
 uniform sampler2D uWood;
 uniform sampler2D uCloud;
 uniform sampler2D uHill;
+uniform sampler2D uDirt;
 uniform sampler2D uWater;
 uniform sampler2D uRock;
 uniform sampler2D uLeaf;
@@ -72,6 +74,13 @@ float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
   p += dot(p, p + 45.32);
   return fract(p.x * p.y);
+}
+
+float terrainNoise(float x) {
+  float cell = floor(x);
+  float t = fract(x);
+  t = t * t * (3.0 - 2.0 * t);
+  return mix(hash21(vec2(cell, 31.7)), hash21(vec2(cell + 1.0, 31.7)), t) * 2.0 - 1.0;
 }
 
 vec3 toLinear(vec3 c) {
@@ -98,6 +107,9 @@ void main() {
   vec2 worldUv = worldPx / uRes;
   vec2 px = worldPx;
   float horizon = uGroundFrac * uRes.y;
+  float terrainHeight = (terrainNoise(px.x / (uRes.x * 0.2)) * 0.7
+    + terrainNoise(px.x / (uRes.x * 0.075)) * 0.3) * uRes.y * 0.03 * uTerrain.x;
+  float terrainHorizon = horizon + terrainHeight;
 
   vec2 sunPos = vec2(uSun.x * uRes.x, uSun.y * horizon);
   float d = distance(px, sunPos);
@@ -116,7 +128,7 @@ void main() {
 
   vec3 color;
 
-  if (px.y <= horizon) {
+  if (px.y <= terrainHorizon) {
     float t = clamp(px.y / max(horizon, 1.0), 0.0, 1.0);
     vec3 sky;
     if (t < 0.45) sky = mix(uSky[0], uSky[1], t / 0.45);
@@ -130,11 +142,13 @@ void main() {
     color += starField(px, uStars) * smoothstep(1.0, 0.35, t);
     color += sunHDR + glowHDR;
   } else {
-    float g = clamp((px.y - horizon) / max(uRes.y - horizon, 1.0), 0.0, 1.0);
+    float g = clamp((px.y - terrainHorizon) / max(uRes.y - terrainHorizon, 1.0), 0.0, 1.0);
     vec3 ground;
     if (g < 0.2) ground = mix(uGround[0], uGround[1], g / 0.2);
     else ground = mix(uGround[1], uGround[2], (g - 0.2) / 0.8);
     color = ground;
+    float terrainShade = terrainNoise(px.x / (uRes.x * 0.12) + g * 2.0) * 0.035 * (1.0 - g);
+    color *= 1.0 + terrainShade;
 
     float gh = (1.0 - smoothstep(0.0, 0.55, g)) * (0.14 + uHazeAmt * 0.42 * uHazeStrength);
     color = mix(color, uHaze, gh);
@@ -147,6 +161,8 @@ void main() {
   vec4 hill = texture(uHill, worldUv);
   color = mix(color, toLinear(hill.rgb), hill.a);
   vec4 water = texture(uWater, worldUv);
+  vec4 dirt = texture(uDirt, worldUv);
+  color = mix(color, toLinear(dirt.rgb), dirt.a);
   color = mix(color, toLinear(water.rgb), water.a);
   vec4 wood = texture(uWood, worldUv);
   color = mix(color, toLinear(wood.rgb), wood.a);
@@ -158,6 +174,12 @@ void main() {
   color = mix(color, toLinear(rock.rgb), rock.a);
   vec4 snow = texture(uSnow, worldUv);
   color = mix(color, toLinear(snow.rgb), snow.a);
+
+  float mistWidth = max(1.0, uRes.y * (0.02 + uTerrain.y * 0.18));
+  float horizonMist = exp(-pow((px.y - terrainHorizon) / mistWidth, 2.0));
+  float mistAmount = horizonMist * (0.07 + uHazeAmt * 0.16) * clamp(uHazeStrength, 0.5, 1.5)
+    * (0.5 + uTerrain.y) * step(0.001, uTerrain.y);
+  color = mix(color, uHaze, clamp(mistAmount, 0.0, 0.2));
 
   outColor = vec4(max(color, 0.0), 1.0);
 }`;
@@ -394,6 +416,7 @@ void main() {
       'uOutRes',
       'uView',
       'uGroundFrac',
+      'uTerrain',
       'uSky[0]',
       'uGround[0]',
       'uHaze',
@@ -408,6 +431,7 @@ void main() {
       'uWood',
       'uCloud',
       'uHill',
+      'uDirt',
       'uWater',
       'uRock',
       'uLeaf',
@@ -426,7 +450,7 @@ void main() {
 
     // Source layer textures (updated from the 2D canvases). A dirty entry is
     // true for a full upload, false when clean, or a rect for a partial upload.
-    const layerTex = { cloud: null, hill: null, water: null, wood: null, leaf: null, folliage: null, rock: null, snow: null };
+    const layerTex = { cloud: null, hill: null, dirt: null, water: null, wood: null, leaf: null, folliage: null, rock: null, snow: null };
     const layerDirty = Object.fromEntries(Object.keys(layerTex).map((key) => [key, true]));
 
     // Ordered post-effect stack (controlled by the Camera tool)
@@ -445,6 +469,7 @@ void main() {
     let texWidth = 0;
     let texHeight = 0;
     let groundFrac = 0.86;
+    let terrain = { horizonRoughness: 0.3, mistDepth: 0.3 };
     const viewXform = { x: 0, y: 0, zoom: 1 };
 
     // Render targets
@@ -689,11 +714,15 @@ void main() {
       gl.activeTexture(gl.TEXTURE7);
       gl.bindTexture(gl.TEXTURE_2D, layerTex.snow);
       gl.uniform1i(sceneU.uSnow, 7);
+      gl.activeTexture(gl.TEXTURE8);
+      gl.bindTexture(gl.TEXTURE_2D, layerTex.dirt);
+      gl.uniform1i(sceneU.uDirt, 8);
 
       gl.uniform2f(sceneU.uRes, width, height);
       gl.uniform2f(sceneU.uOutRes, outWidth, outHeight);
       gl.uniform3f(sceneU.uView, viewXform.x, viewXform.y, viewXform.zoom);
       gl.uniform1f(sceneU.uGroundFrac, groundFrac);
+      gl.uniform2f(sceneU.uTerrain, terrain.horizonRoughness, terrain.mistDepth);
       gl.uniform3fv(sceneU['uSky[0]'], new Float32Array(sd.sky.flat()));
       gl.uniform3fv(sceneU['uGround[0]'], new Float32Array(sd.ground.flat()));
       gl.uniform3fv(sceneU.uHaze, sd.haze);
@@ -834,6 +863,7 @@ void main() {
       resize,
       setView,
       setGroundY(value) { groundFrac = value / height; },
+      setTerrain(value) { terrain = { ...terrain, ...value }; },
       setSky,
       setCamera,
       render,

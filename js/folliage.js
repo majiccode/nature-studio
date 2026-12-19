@@ -3,6 +3,8 @@
   if (!engine) return;
 
   const ctx = engine.layers.folliage.ctx;
+  const bankBackground = document.createElement('canvas');
+  const bankBackgroundCtx = bankBackground.getContext('2d');
   const snapshot = document.createElement('canvas');
   const snapshotCtx = snapshot.getContext('2d');
   const settledSnapshot = document.createElement('canvas');
@@ -415,7 +417,19 @@
   function redraw() {
     ctx.clearRect(0, 0, engine.width, engine.height);
     collectingTips = new Map();
-    for (const stroke of strokes) renderStroke(stroke);
+    for (const stroke of strokes) {
+      if (stroke.settings.bank) {
+        bankBackground.width = ctx.canvas.width; bankBackground.height = ctx.canvas.height;
+        bankBackgroundCtx.drawImage(ctx.canvas, 0, 0);
+        ctx.clearRect(0, 0, engine.width, engine.height);
+        renderStroke(stroke);
+        ctx.globalCompositeOperation = 'destination-out';
+        const depth = Math.max(...stroke.points.map((p) => p.y * engine.height));
+        engine.getTool('tree')?.drawForegroundMask(ctx, depth);
+        ctx.globalCompositeOperation = 'destination-over'; ctx.drawImage(bankBackground, 0, 0);
+        ctx.globalCompositeOperation = 'source-over';
+      } else renderStroke(stroke);
+    }
     grassTips = collectingTips;
     collectingTips = null;
     flowers = flowers.filter((flower) => grassTips.has(flower.target));
@@ -447,6 +461,10 @@
   }
 
   engine.on('windchange', ({ force }) => { ambientWind = force; });
+  let bankMaskDirty = false;
+  engine.on('layerchange', (name) => {
+    if (name === 'wood' && strokes.some((stroke) => stroke.settings.bank)) bankMaskDirty = true;
+  });
   engine.on('skychange', () => {
     const season = engine.getSkyState().season;
     if (season !== coverSeason && (season === 'spring' || season === 'summer')) {
@@ -480,6 +498,27 @@
   });
   engine.registerTool('folliage', {
     label: 'Folliage',
+    setBankMode(value) { settings.bank = Boolean(value); },
+    serialize: () => JSON.parse(JSON.stringify({ settings, strokes, flowers, fallingFlowers, dormantFlowers, nextStrokeId })),
+    restore(data) {
+      Object.assign(settings, data.settings); strokes = data.strokes || []; flowers = data.flowers || [];
+      fallingFlowers = data.fallingFlowers || []; dormantFlowers = data.dormantFlowers || [];
+      nextStrokeId = data.nextStrokeId || 1; detachedFlowers = []; activeStroke = null; redraw();
+    },
+    getObjects() {
+      return strokes.map((stroke) => ({ id: stroke.id, label: 'Ground cover',
+        x0: Math.min(...stroke.points.map((p) => p.x * engine.width)) - stroke.settings.brushSize,
+        x1: Math.max(...stroke.points.map((p) => p.x * engine.width)) + stroke.settings.brushSize,
+        y0: Math.min(...stroke.points.map((p) => p.y * engine.height)) - stroke.settings.maxHeight,
+        y1: Math.max(...stroke.points.map((p) => p.y * engine.height)) + stroke.settings.brushSize }));
+    },
+    transformObject(id, { dx = 0, dy = 0, scale = 1, x = 0, y = 0 }) {
+      const stroke = strokes.find((s) => s.id === id); if (!stroke) return;
+      for (const p of stroke.points) { p.x = (x + (p.x * engine.width - x) * scale + dx) / engine.width;
+        p.y = (y + (p.y * engine.height - y) * scale + dy) / engine.height; }
+      stroke.settings.brushSize *= scale; stroke.settings.maxHeight *= scale; redraw();
+    },
+    deleteObject(id) { strokes = strokes.filter((s) => s.id !== id); redraw(); },
     getFlowerState: () => ({ attached: flowers.length, incoming: fallingFlowers.length, detached: detachedFlowers.length, windForce }),
     getGrassAnchors() {
       const stride = Math.max(1, Math.ceil(grassTips.size / 160));
@@ -535,6 +574,7 @@
       clearCover() { activeStroke = null; strokes = []; redraw(); }
     },
     tick(time) {
+      if (bankMaskDirty) { bankMaskDirty = false; redraw(); }
       const delta = lastTime == null ? 0 : Math.min(0.05, Math.max(0, (time - lastTime) / 1000));
       lastTime = time;
       const wasWindy = windForce !== 0;

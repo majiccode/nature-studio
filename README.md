@@ -24,6 +24,9 @@ A browser-based landscape painter with organic trees, wildflower meadows, reflec
 - **Weather on the landscape** — Rain rings ripple across water, puddles collect and dry, and cold mornings frost the scene. Winter storms accumulate snow; dense summer storms bring lightning and occasional brief tree fires.
 - **Wildlife** — Wildflowers attract butterflies, birds perch and hop between branches, dragonflies visit water, and summer evenings glow with fireflies. Regular fly-bys include loose starling flocks and migrating geese in V formations.
 - **Shared wind & optional sound** — A gentle breeze connects clouds, foliage, insects, rain, and water. Use **Sound Off / On** for synthesized wind, rain, birds, and delayed thunder.
+- **Painting Studio** — Plant complete trees, sweep a perspective forest, or draw a river with banks and stones. Composition guides, guided steps, coordinated lighting looks, and gentle finishing touches help you build a landscape.
+- **Editable paintings** — Whole-scene undo/redo, object movement/resizing/removal, JSON save/open, and eight-second animated postcard recording are available in **Painting Studio**.
+- **Ground detail & atmosphere** — Paint soft dirt or sand beneath objects, paint fog in Painting Studio, and adjust horizon roughness and mist depth in Ground. Hills can carry tiny forests and snow-capped peaks.
 
 ## Get painting
 
@@ -70,6 +73,8 @@ The scene is painted into separate Canvas 2D layers for the background, clouds, 
 | `js/sky.js`, `js/cloud.js` | Sky controls and cloud painting |
 | `js/weather.js`, `js/environment.js` | Storms, snow, wind, rain ripples, puddles, and frost |
 | `js/wildlife.js`, `js/ambience.js` | Seasonal wildlife and optional synthesized ambient sound |
+| `js/studio.js` | Easy brushes, guides, editing, history, scene files, and video export |
+| `js/dirt.js`, `js/fog.js` | Dirt/sand ground detail and paintable mist |
 | `js/hdr.js`, `js/camera.js` | WebGL compositing and camera effects |
 | `js/ui.js` | Tool panels and settings |
 | `assets/` | Bark textures |

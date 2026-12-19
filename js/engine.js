@@ -4,6 +4,7 @@
     { name: 'bg', id: 'bgCanvas' },
     { name: 'cloud', id: 'cloudCanvas' },
     { name: 'hill', id: 'hillCanvas' },
+    { name: 'dirt', id: 'dirtCanvas' },
     { name: 'water', id: 'waterCanvas' },
     { name: 'wood', id: 'woodCanvas' },
     { name: 'leaf', id: 'leafCanvas' },
@@ -40,6 +41,7 @@
     chalk: { label: 'Pale Chalk', farColor: '#b5b2a1', nearColor: '#656657' }
   };
   const groundDefaults = { size: 0.14, soil: 'woodland', brightness: 1,
+    horizonRoughness: 0.3, mistDepth: 0.3,
     farColor: groundPresets.woodland.farColor, nearColor: groundPresets.woodland.nearColor };
   const groundState = { ...groundDefaults };
   let pointerActive = false;
@@ -127,6 +129,15 @@
       viewCtx.save();
       viewCtx.setTransform(view.zoom, 0, 0, view.zoom, view.x, view.y);
       for (const { canvas } of Object.values(layers)) viewCtx.drawImage(canvas, 0, 0);
+      const sky = getSky();
+      const band = Math.max(1, height * (0.02 + groundState.mistDepth * 0.28));
+      const mist = viewCtx.createLinearGradient(0, groundY - band, 0, groundY + band);
+      const alpha = groundState.mistDepth === 0 ? 0 : Math.min(0.3, (0.07 + skyState.haze * 0.16) * (0.5 + groundState.mistDepth) * Math.max(0.5, Math.min(1.5, sky.hazeStrength)));
+      mist.addColorStop(0, withAlpha(sky.hazeColor, 0));
+      mist.addColorStop(0.5, withAlpha(sky.hazeColor, alpha));
+      mist.addColorStop(1, withAlpha(sky.hazeColor, 0));
+      viewCtx.fillStyle = mist;
+      viewCtx.fillRect(0, groundY - band, width, band * 2);
       viewCtx.restore();
     }
     if (overlayRenderer || overlayRenderers.size) {
@@ -554,7 +565,7 @@
       const { farColor, nearColor } = groundPresets[patch.soil];
       Object.assign(groundState, { farColor, nearColor, soil: patch.soil });
     }
-    for (const [key, min, max] of [['size', 0.05, 0.75], ['brightness', 0.25, 2]]) {
+    for (const [key, min, max] of [['size', 0.05, 0.75], ['brightness', 0.25, 2], ['horizonRoughness', 0, 1], ['mistDepth', 0, 1]]) {
       if (patch[key] != null && Number.isFinite(Number(patch[key]))) groundState[key] = clamp(Number(patch[key]), min, max);
     }
     for (const key of ['farColor', 'nearColor']) {
@@ -562,6 +573,7 @@
     }
     groundY = height * (1 - groundState.size);
     hdr?.setGroundY(groundY);
+    hdr?.setTerrain(groundState);
     drawBackground();
     requestRender();
     if (previousSize !== groundState.size) {
@@ -881,6 +893,7 @@
       }
     } catch (_) {}
     tool?.onPointerUp?.(getPos(e), e);
+    if (e.type !== 'pointercancel') emit('scenecommit');
   }
 
   inputCanvas.addEventListener('pointerup', endPointer);
@@ -926,7 +939,7 @@
       ctx.clearRect(0, 0, width, height);
     }
     if (hdr) {
-      for (const name of ['cloud', 'hill', 'water', 'wood', 'leaf', 'folliage', 'rock', 'snow']) {
+      for (const name of ['cloud', 'hill', 'dirt', 'water', 'wood', 'leaf', 'folliage', 'rock', 'snow']) {
         hdr.markDirty(name);
       }
     }
@@ -998,7 +1011,28 @@
 
     runAction(name) {
       api.activeTool?.actions?.[name]?.(api);
+      emit('scenecommit');
     },
+    getTool: (id) => tools.get(id),
+    serializeScene() {
+      return { version: 1, width, height, sky: getSkyState(), ground: api.getGroundState(),
+        camera: getCameraState(), tools: Object.fromEntries([...tools].filter(([, tool]) => tool.serialize)
+          .map(([id, tool]) => [id, tool.serialize()])) };
+    },
+    restoreScene(scene) {
+      api.setActiveTool(null);
+      resetCanvas();
+      setGround(scene.ground);
+      setSky(scene.sky);
+      if (scene.camera) setCamera(scene.camera);
+      for (const [id, data] of Object.entries(scene.tools || {})) tools.get(id)?.restore?.(data, scene);
+      emit('scenerestore');
+      requestRender();
+    },
+    getSceneObjects: () => [...tools].flatMap(([tool, instance]) =>
+      (instance.getObjects?.() || []).map((object) => ({ ...object, tool }))),
+    transformObject: (tool, id, transform) => tools.get(tool)?.transformObject?.(id, transform),
+    deleteObject: (tool, id) => tools.get(tool)?.deleteObject?.(id),
 
     // Sky / lighting API
     setSky,

@@ -212,6 +212,8 @@
   }
   const groundSize = document.getElementById('groundSize');
   const groundBrightness = document.getElementById('groundBrightness');
+  const groundRoughness = document.getElementById('groundRoughness');
+  const groundMistDepth = document.getElementById('groundMistDepth');
   const groundFarColor = document.getElementById('groundFarColor');
   const groundNearColor = document.getElementById('groundNearColor');
   function syncGroundControls() {
@@ -223,9 +225,15 @@
     groundSoil.value = ground.soil;
     groundFarColor.value = ground.farColor;
     groundNearColor.value = ground.nearColor;
+    groundRoughness.value = Math.round(ground.horizonRoughness * 100);
+    groundMistDepth.value = Math.round(ground.mistDepth * 100);
+    document.getElementById('groundRoughnessValue').textContent = `${groundRoughness.value}%`;
+    document.getElementById('groundMistDepthValue').textContent = `${groundMistDepth.value}%`;
   }
   groundSize.addEventListener('input', () => engine.setGround({ size: Number(groundSize.value) / 100 }));
   groundBrightness.addEventListener('input', () => engine.setGround({ brightness: Number(groundBrightness.value) / 100 }));
+  groundRoughness.addEventListener('input', () => engine.setGround({ horizonRoughness: Number(groundRoughness.value) / 100 }));
+  groundMistDepth.addEventListener('input', () => engine.setGround({ mistDepth: Number(groundMistDepth.value) / 100 }));
   groundSoil.addEventListener('change', () => engine.setGround({ soil: groundSoil.value }));
   groundFarColor.addEventListener('input', () => engine.setGround({ farColor: groundFarColor.value }));
   groundNearColor.addEventListener('input', () => engine.setGround({ nearColor: groundNearColor.value }));

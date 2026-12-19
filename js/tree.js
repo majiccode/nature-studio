@@ -31,6 +31,8 @@
   const woodSnapshotCtx = woodSnapshot.getContext('2d');
   const joinedWood = document.createElement('canvas');
   const joinedWoodCtx = joinedWood.getContext('2d');
+  let branchSprites = new WeakMap();
+  let branchLightKey = '';
 
   // Spatial grid for twig attachment points
   const GRID_SIZE = 24;
@@ -906,7 +908,8 @@
       palette,
       seed,
       junction,
-      rootDepth: junction ? junction.branch.rootDepth ?? junction.branch.nodes[0].y : startPt.y
+      rootDepth: junction ? junction.branch.rootDepth ?? junction.branch.nodes[0].y : startPt.y,
+      treeId: junction ? junction.branch.treeId ?? junction.branch.seed : seed
     };
   }
 
@@ -915,7 +918,8 @@
       drawBarkTexture: true,
       baseMoss: true,
       seed: branch.seed,
-      junction: branch.junction
+      junction: branch.junction,
+      fast: branch.generated
     });
     for (const twig of branch.subTwigs) {
       drawTaperedLimb(ctx, twig.nodes, branch.palette, {
@@ -1453,11 +1457,13 @@
     if (opts.drawBarkTexture && maxR > 3.2) {
       const sampled = drawBarkTexture(ctx, nodes, palette, maxR, opts.seed);
       if (sampled) {
+        if (!opts.fast) {
         const textureNoise = makePerlin((opts.seed == null ? 1 : opts.seed) ^ 0x2f6e2b1);
         drawBarkMottle(ctx, nodes, perps, maxR, deepCol, rimCol, textureNoise);
         drawKnots(ctx, nodes, perps, palette, rng);
         if (maxR > 5) {
           applyBumpShading(ctx, palette.id || settings.bark, nodes, leftSide, rightSide, maxR, opts.seed);
+        }
         }
       } else if (palette.type === 'birch') {
         drawLenticels(ctx, nodes, perps, palette, rng);
@@ -1481,7 +1487,7 @@
 
     const registerNode = (pt, rootDepth) => {
       // Only attach leaves to thinner branches/twigs above the ground
-      if (pt.r <= 6.5 && pt.y < groundY - 12) {
+      if (pt.r <= 6.5 && pt.y < (rootDepth ?? groundY) - 12) {
         const anchor = { ...pt, rootDepth };
         twigNodes.push(anchor);
         const gx = Math.floor(pt.x / GRID_SIZE);
@@ -1584,15 +1590,37 @@
     if (!width) return;
     woodCtx.clearRect(0, 0, width, height);
     drawGroundShadows(woodCtx);
+    const lightKey = JSON.stringify([currentLight(), settings.roughness, width, height, Object.keys(barkHeights)]);
+    if (branchLightKey !== lightKey) { branchSprites = new WeakMap(); branchLightKey = lightKey; }
     const ordered = branches.map((branch, index) => ({ branch, index }))
       .sort((a, b) => (a.branch.rootDepth ?? a.branch.nodes[0].y) - (b.branch.rootDepth ?? b.branch.nodes[0].y) || a.index - b.index);
     for (const { branch } of ordered) {
-      if (!branch.junction) { renderBranch(woodCtx, branch); continue; }
+      const cached = branchSprites.get(branch);
+      if (cached) { woodCtx.drawImage(cached.canvas, cached.x, cached.y); continue; }
+      if (branch.generated) {
+        const nodes = [...branch.nodes, ...branch.subTwigs.flatMap((twig) => twig.nodes)];
+        const x = Math.floor(Math.min(...nodes.map((n) => n.x - n.r))) - 3;
+        const y = Math.floor(Math.min(...nodes.map((n) => n.y - n.r))) - 3;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.ceil(Math.max(...nodes.map((n) => n.x + n.r))) - x + 3);
+        canvas.height = Math.max(1, Math.ceil(Math.max(...nodes.map((n) => n.y + n.r))) - y + 3);
+        const ctx = canvas.getContext('2d'); ctx.translate(-x, -y);
+        renderBranch(ctx, branch);
+        if (branch.junction) {
+          const joint = branch.nodes[0], radius = Math.max(8, joint.r * 2);
+          const blend = ctx.createRadialGradient(joint.x, joint.y, 0, joint.x, joint.y, radius);
+          blend.addColorStop(0, 'rgba(255,255,255,0)'); blend.addColorStop(1, '#fff');
+          ctx.globalCompositeOperation = 'destination-in'; ctx.fillStyle = blend;
+          ctx.fillRect(x, y, canvas.width, canvas.height);
+        }
+        branchSprites.set(branch, { canvas, x, y }); woodCtx.drawImage(canvas, x, y); continue;
+      }
       if (joinedWood.width !== width || joinedWood.height !== height) {
         joinedWood.width = width; joinedWood.height = height;
       }
       joinedWoodCtx.clearRect(0, 0, width, height);
       renderBranch(joinedWoodCtx, branch);
+      if (branch.junction) {
       const joint = branch.nodes[0];
       const radius = Math.max(8, joint.r * 2);
       const blend = joinedWoodCtx.createRadialGradient(joint.x, joint.y, 0, joint.x, joint.y, radius);
@@ -1603,7 +1631,17 @@
       joinedWoodCtx.fillStyle = blend;
       joinedWoodCtx.fillRect(0, 0, width, height);
       joinedWoodCtx.globalCompositeOperation = 'source-over';
-      woodCtx.drawImage(joinedWood, 0, 0);
+      }
+      const nodes = [...branch.nodes, ...branch.subTwigs.flatMap((twig) => twig.nodes)];
+      const x0 = Math.max(0, Math.floor(Math.min(...nodes.map((n) => n.x - n.r))) - 3);
+      const y0 = Math.max(0, Math.floor(Math.min(...nodes.map((n) => n.y - n.r))) - 3);
+      const x1 = Math.min(width, Math.ceil(Math.max(...nodes.map((n) => n.x + n.r))) + 3);
+      const y1 = Math.min(height, Math.ceil(Math.max(...nodes.map((n) => n.y + n.r))) + 3);
+      if (x1 <= x0 || y1 <= y0) continue;
+      const canvas = document.createElement('canvas'); canvas.width = x1 - x0; canvas.height = y1 - y0;
+      canvas.getContext('2d').drawImage(joinedWood, x0, y0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+      branchSprites.set(branch, { canvas, x: x0, y: y0 });
+      woodCtx.drawImage(canvas, x0, y0);
     }
     woodSnapshot.width = woodCtx.canvas.width;
     woodSnapshot.height = woodCtx.canvas.height;
@@ -1688,8 +1726,14 @@
 
     const count = 340;
     for (let i = 0; i < count; i++) {
+      const x = minX + Math.random() * (maxX - minX);
+      const roots = branches.filter((branch) => !branch.junction);
+      const root = roots.reduce((closest, branch) => !closest ||
+        Math.abs(branch.nodes[0].x - x) < Math.abs(closest.nodes[0].x - x) ? branch : closest, null);
       fallingLeaves.push({
-        x: minX + Math.random() * (maxX - minX),
+        x,
+        groundDepth: root ? Math.max(groundY, root.rootDepth) : groundY,
+        shower: true,
         y: -20 - Math.random() * 260,
         vx: (Math.random() - 0.5) * 1.4,
         vy: 1.5 + Math.random() * 2.2,
@@ -1851,6 +1895,7 @@
             x: cluster.x + leaf.dx, y: cluster.y + leaf.dy,
             size: leaf.size, angle: leaf.rot, color: leaf.color, variant: leaf.variant,
             shape: leaf.shape, evergreen: false, catchChance: 0,
+            groundDepth: cluster.rootDepth ?? groundY,
             vx: Math.sign(currentWind) * (0.5 + Math.random()), vy: 1.2 + Math.random() * 1.8,
             spin: (Math.random() - 0.5) * 0.14, swayOffset: Math.random() * Math.PI * 2
           });
@@ -1887,8 +1932,9 @@
       }
 
       // Land once, then leave the animation list entirely.
-      if (leaf.y >= groundY) {
-        leaf.y = groundY;
+      const landingY = clamp(leaf.groundDepth ?? groundY, groundY, height - 1);
+      if (!leaf.shower && leaf.y >= landingY) {
+        leaf.y = landingY;
         settledLeaves.push(leaf);
         fallingLeaves.splice(i, 1);
         staticLeavesDirty = true;
@@ -1955,6 +2001,7 @@
           color: palette[Math.floor(Math.random() * palette.length)],
           variant: randomLeafVariant(),
           palette: palette,
+          groundDepth: c.rootDepth ?? groundY,
           shape: c.leaves[0]?.shape || currentLeafShape(),
           evergreen: c.leaves[0]?.evergreen || false,
           catchChance: 0.1
@@ -2103,6 +2150,107 @@
 
   engine.registerTool('tree', {
     label: 'Tree',
+    drawForegroundMask(ctx, depth) {
+      for (const branch of branches) {
+        if (branch.rootDepth <= depth) continue;
+        const sprite = branchSprites.get(branch);
+        if (sprite) ctx.drawImage(sprite.canvas, sprite.x, sprite.y);
+      }
+    },
+    serialize() {
+      return JSON.parse(JSON.stringify({ settings, branches: branches.map((branch) => ({ ...branch,
+        junction: branch.junction ? { node: branch.junction.node, parent: branches.indexOf(branch.junction.branch) } : null })),
+        attachedClusters, settledLeaves, fallingLeaves, dormantClusters }));
+    },
+    restore(data, scene) {
+      Object.assign(settings, data.settings);
+      branches = data.branches || [];
+      for (const branch of branches) if (branch.junction) branch.junction.branch = branches[branch.junction.parent];
+      attachedClusters = data.attachedClusters || [];
+      settledLeaves = data.settledLeaves || [];
+      fallingLeaves = data.fallingLeaves || [];
+      dormantClusters = data.dormantClusters || [];
+      const sx = width / scene.width, sy = height / scene.height;
+      if (sx !== 1 || sy !== 1) {
+        for (const branch of branches) {
+          for (const nodes of [branch.nodes, ...branch.subTwigs.map((twig) => twig.nodes)]) for (const node of nodes) { node.x *= sx; node.y *= sy; node.r *= sx; }
+          branch.rootDepth *= sy;
+          if (branch.junction) { branch.junction.node.x *= sx; branch.junction.node.y *= sy; branch.junction.node.r *= sx; }
+        }
+        for (const cluster of [...attachedClusters, ...dormantClusters]) { cluster.x *= sx; cluster.y *= sy; cluster.rootDepth *= sy; }
+        for (const leaf of [...settledLeaves, ...fallingLeaves]) {
+          leaf.x *= sx; leaf.y *= sy;
+          if (leaf.groundDepth != null) leaf.groundDepth *= sy;
+          leaf.size *= sx;
+        }
+      }
+      leafSprites.clear(); leafLight = null; staticLeavesDirty = true; leavesDirty = true;
+      redrawAllWood();
+    },
+    getObjects() {
+      return branches.filter((branch) => !branch.junction).map((root) => {
+        const group = branches.filter((branch) => (branch.treeId ?? branch.seed) === (root.treeId ?? root.seed));
+        const nodes = group.flatMap((branch) => [...branch.nodes, ...branch.subTwigs.flatMap((twig) => twig.nodes)]);
+        return { id: root.treeId ?? root.seed, label: 'Tree', depth: root.rootDepth,
+          x0: Math.min(...nodes.map((n) => n.x - n.r)) - 30, y0: Math.min(...nodes.map((n) => n.y - n.r)) - 30,
+          x1: Math.max(...nodes.map((n) => n.x + n.r)) + 30, y1: Math.max(...nodes.map((n) => n.y + n.r)) + 15 };
+      });
+    },
+    transformObject(id, { dx = 0, dy = 0, scale = 1, x = 0, y = 0 }) {
+      const group = branches.filter((branch) => (branch.treeId ?? branch.seed) === id);
+      const depths = new Set(group.map((branch) => branch.rootDepth));
+      for (const branch of group) {
+        branchSprites.delete(branch);
+        for (const nodes of [branch.nodes, ...branch.subTwigs.map((twig) => twig.nodes)]) for (const node of nodes) {
+          node.x = x + (node.x - x) * scale + dx; node.y = y + (node.y - y) * scale + dy; node.r *= scale;
+        }
+        if (branch.junction) {
+          const n = branch.junction.node;
+          n.x = x + (n.x - x) * scale + dx; n.y = y + (n.y - y) * scale + dy; n.r *= scale;
+        }
+        branch.rootDepth = y + (branch.rootDepth - y) * scale + dy;
+      }
+      for (const cluster of [...attachedClusters, ...dormantClusters]) if (depths.has(cluster.rootDepth)) {
+        cluster.x = x + (cluster.x - x) * scale + dx; cluster.y = y + (cluster.y - y) * scale + dy;
+        cluster.rootDepth = y + (cluster.rootDepth - y) * scale + dy;
+        for (const leaf of cluster.leaves) { leaf.dx *= scale; leaf.dy *= scale; leaf.size *= scale; }
+      }
+      staticLeavesDirty = true; leavesDirty = true; redrawAllWood();
+    },
+    deleteObject(id) {
+      const depths = new Set(branches.filter((b) => (b.treeId ?? b.seed) === id).map((b) => b.rootDepth));
+      branches = branches.filter((b) => (b.treeId ?? b.seed) !== id);
+      attachedClusters = attachedClusters.filter((c) => !depths.has(c.rootDepth));
+      dormantClusters = dormantClusters.filter((c) => !depths.has(c.rootDepth));
+      staticLeavesDirty = true; leavesDirty = true; redrawAllWood();
+    },
+    plantTree(pos, treeHeight = 260, species = settings.species, deferRender = false) {
+      const old = { ...settings };
+      const depth = clamp((pos.y - groundY) / Math.max(1, height - groundY), 0, 1);
+      const perspective = 0.35 + depth * 0.65;
+      Object.assign(settings, { species, thickness: Math.max(0.35, treeHeight / 350) * perspective,
+        bark: species === 'pine' ? 'pine' : species === 'japanese' ? 'acer' : old.bark,
+        foliage: species === 'pine' ? 'pine' : species === 'japanese' ? 'maple' : 'summer' });
+      const points = Array.from({ length: 20 }, (_, i) => ({ x: pos.x + Math.sin(i / 19 * 2.5) * treeHeight * 0.035,
+        y: pos.y - i / 19 * treeHeight }));
+      const root = morphStrokeToBranch(points, null); root.generated = true; branches.push(root);
+      const limbs = species === 'pine' ? 10 : 7;
+      for (let i = 0; i < limbs; i++) {
+        const t = 0.3 + i / limbs * 0.6, side = i % 2 ? 1 : -1;
+        const node = root.nodes[Math.floor(t * (root.nodes.length - 1))];
+        const length = treeHeight * (species === 'pine' ? 0.3 * (1 - t) + 0.05 : 0.25);
+        const pts = Array.from({ length: 10 }, (_, k) => ({ x: node.x + side * length * k / 9,
+          y: node.y - treeHeight * 0.15 * k / 9 }));
+        const limb = morphStrokeToBranch(pts, { node: { ...node }, branch: root }); limb.generated = true; branches.push(limb);
+        if (!['autumn', 'winter'].includes(engine.getSkyState().season) || species === 'pine') {
+          for (const p of limb.nodes.filter((_, index) => index % 6 === 0)) createFoliageCluster(p.x, p.y, currentLeafPalette(), currentLeafShape(), root.rootDepth);
+        }
+      }
+      Object.assign(settings, old); staticLeavesDirty = true; leavesDirty = true;
+      if (!deferRender) redrawAllWood();
+      return root.treeId;
+    },
+    finishPlanting: redrawAllWood,
     getFoliageState() {
       const attached = attachedClusters.flatMap((cluster) => cluster.leaves);
       return {
@@ -2125,7 +2273,7 @@
       width = engine.width;
       height = engine.height;
       groundY = engine.groundY;
-      for (const leaf of settledLeaves) leaf.y = groundY;
+      for (const leaf of settledLeaves) leaf.y = clamp(leaf.groundDepth ?? leaf.y, groundY, height - 1);
       staticLeaves.width = width;
       staticLeaves.height = height;
       settledLeaves = settledLeaves.filter((leaf) => !leafOutOfBounds(leaf));

@@ -295,6 +295,22 @@
   });
   engine.registerTool('cloud', {
     label: 'Cloud',
+    serialize: () => ({ settings: { ...settings }, strokes: JSON.parse(JSON.stringify(strokes)), cloudDrift }),
+    restore(data) { Object.assign(settings, data.settings); strokes = data.strokes || []; current = null; cloudDrift = data.cloudDrift || 0; rebuild(); },
+    getObjects() {
+      return strokes.map((stroke, id) => ({ id, label: 'Cloud',
+        x0: Math.min(...stroke.points.map((p) => p.x * engine.width)) - stroke.settings.size,
+        x1: Math.max(...stroke.points.map((p) => p.x * engine.width)) + stroke.settings.size,
+        y0: Math.min(...stroke.points.map((p) => p.y * engine.height)) - stroke.settings.size * 0.5,
+        y1: Math.max(...stroke.points.map((p) => p.y * engine.height)) + stroke.settings.size * 0.5 }));
+    },
+    transformObject(id, { dx = 0, dy = 0, scale = 1, x = 0, y = 0 }) {
+      const stroke = strokes[id]; if (!stroke) return;
+      for (const p of stroke.points) { p.x = (x + (p.x * engine.width - x) * scale + dx) / engine.width;
+        p.y = (y + (p.y * engine.height - y) * scale + dy) / engine.height; }
+      stroke.settings.size *= scale; rebuild();
+    },
+    deleteObject(id) { strokes.splice(id, 1); rebuild(); },
     hint: 'Paint the sky • Overlap translucent strokes to build denser, shaded clouds',
     onPointerDown(pos, event) {
       if (event.button !== 0 || pos.y >= engine.groundY) return;

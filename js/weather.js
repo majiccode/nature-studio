@@ -473,6 +473,8 @@
 
   engine.registerTool('weather', {
     label: 'Weather',
+    serialize: () => ({ snowLevel }),
+    restore(data) { snowLevel = clamp(data.snowLevel || 0, 0, 1); snowDirty = true; drawSnowLayer(); },
     hint: 'Heavy cloud cover brings rain, or snow in winter',
     nonBrush: true,
 

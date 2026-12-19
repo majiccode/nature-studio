@@ -92,6 +92,7 @@
       <canvas id="bgCanvas"></canvas>
       <canvas id="cloudCanvas"></canvas>
       <canvas id="hillCanvas"></canvas>
+      <canvas id="dirtCanvas"></canvas>
       <canvas id="waterCanvas"></canvas>
       <canvas id="woodCanvas"></canvas>
       <canvas id="leafCanvas"></canvas>
@@ -214,6 +215,14 @@
             <input id="groundSize" type="range" min="5" max="75" step="1" value="14">
           </div>
           <p class="pipeline-note">Increase the ground area to raise the horizon and make more room for grass, rocks &amp; water.</p>
+          <div class="control">
+            <div class="control-head"><label for="groundRoughness">Horizon Roughness</label><span class="value" id="groundRoughnessValue">30%</span></div>
+            <input id="groundRoughness" type="range" min="0" max="100" step="1" value="30">
+          </div>
+          <div class="control">
+            <div class="control-head"><label for="groundMistDepth">Mist Depth</label><span class="value" id="groundMistDepthValue">30%</span></div>
+            <input id="groundMistDepth" type="range" min="0" max="100" step="1" value="30">
+          </div>
         </section>
         <section class="panel-section">
           <h3 class="section-title">Soil &amp; colours</h3>
@@ -502,5 +511,8 @@
 <script src="js/ambience.js"></script>
 <script src="js/camera.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/studio.js"></script>
+<script src="js/dirt.js"></script>
+<script src="js/fog.js"></script>
 </body>
 </html>

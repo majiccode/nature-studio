@@ -29,6 +29,17 @@
   --glow: 0 0 0 1px rgba(184, 255, 90, 0.18), 0 0 34px rgba(184, 255, 90, 0.12);
 }
 
+.studio-panel { z-index: 30; }
+.studio-panel .wide { margin-top: 10px; }
+.studio-panel select { width: 100%; }
+.studio-panel .action-btn.active {
+  color: var(--ink);
+  background: var(--lime);
+  border-color: var(--lime);
+  box-shadow: 0 0 0 1px rgba(184, 255, 90, 0.2);
+}
+.topbar-actions { flex-wrap: wrap; }
+
 *,
 *::before,
 *::after {
@@ -291,6 +302,9 @@ button {
 /* Toolbar ----------------------------------------------------------------- */
 
 #toolbar {
+  min-height: 0;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
   overflow-y: auto;
   overflow-x: hidden;
   position: relative;
@@ -307,6 +321,7 @@ button {
 }
 
 .toolbar-title {
+  flex-shrink: 0;
   font-size: 9px;
   letter-spacing: 0.28em;
   text-transform: uppercase;
