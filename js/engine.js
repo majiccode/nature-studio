@@ -8,7 +8,8 @@
     { name: 'wood', id: 'woodCanvas' },
     { name: 'leaf', id: 'leafCanvas' },
     { name: 'folliage', id: 'folliageCanvas' },
-    { name: 'rock', id: 'rockCanvas' }
+    { name: 'rock', id: 'rockCanvas' },
+    { name: 'snow', id: 'snowCanvas' }
   ];
 
   const layers = {};
@@ -49,6 +50,29 @@
   const touches = new Map();
   let pan = null;
   let pinch = null;
+  let frameNeeded = true;
+  let overlayNeeded = false;
+  let overlayRenderer = null;
+  const overlayRenderers = new Set();
+
+  function requestRender() {
+    frameNeeded = true;
+  }
+
+  function requestOverlay() {
+    overlayNeeded = true;
+  }
+
+  function setOverlayRenderer(fn) {
+    overlayRenderer = typeof fn === 'function' ? fn : null;
+    requestOverlay();
+  }
+
+  function addOverlayRenderer(fn) {
+    overlayRenderers.add(fn);
+    requestOverlay();
+    return () => { overlayRenderers.delete(fn); requestOverlay(); };
+  }
 
   function fitZoom() {
     return Math.min(viewportWidth / width, viewportHeight / height);
@@ -61,6 +85,8 @@
       : clamp(view.x, viewportWidth - scaledWidth, 0);
     view.y = scaledHeight <= viewportHeight ? (viewportHeight - scaledHeight) / 2
       : clamp(view.y, viewportHeight - scaledHeight, 0);
+    hdr?.setView(view.x, view.y, view.zoom);
+    requestRender();
     emit('viewchange', { ...view, fit: fitZoom() });
   }
 
@@ -84,16 +110,48 @@
     viewCtx.setTransform(1, 0, 0, 1, 0, 0);
     viewCtx.fillStyle = '#101711';
     viewCtx.fillRect(0, 0, inputCanvas.width, inputCanvas.height);
-    viewCtx.save();
-    viewCtx.setTransform(view.zoom, 0, 0, view.zoom, view.x, view.y);
-    if (hdr) viewCtx.drawImage(glCanvas, 0, 0);
-    else for (const { canvas } of Object.values(layers)) viewCtx.drawImage(canvas, 0, 0);
-    viewCtx.restore();
+    if (hdr) {
+      // The GL canvas renders the visible viewport at screen resolution.
+      const left = Math.max(0, Math.floor(view.x));
+      const top = Math.max(0, Math.floor(view.y));
+      const right = Math.ceil(Math.min(viewportWidth, view.x + width * view.zoom));
+      const bottom = Math.ceil(Math.min(viewportHeight, view.y + height * view.zoom));
+      const w = right - left;
+      const h = bottom - top;
+      if (w > 0 && h > 0) {
+        viewCtx.drawImage(glCanvas, left, top, w, h, left, top, w, h);
+      }
+    } else {
+      viewCtx.save();
+      viewCtx.setTransform(view.zoom, 0, 0, view.zoom, view.x, view.y);
+      for (const { canvas } of Object.values(layers)) viewCtx.drawImage(canvas, 0, 0);
+      viewCtx.restore();
+    }
+    if (overlayRenderer || overlayRenderers.size) {
+      viewCtx.save();
+      viewCtx.setTransform(1, 0, 0, 1, 0, 0);
+      const overlayState = {
+        view: { ...view },
+        width,
+        height,
+        groundY,
+        viewportWidth,
+        viewportHeight
+      };
+      if (overlayRenderer) overlayRenderer(viewCtx, overlayState);
+      for (const render of overlayRenderers) {
+        viewCtx.save();
+        render(viewCtx, overlayState);
+        viewCtx.restore();
+      }
+      viewCtx.restore();
+    }
   }
 
   // Sky / atmosphere state. The rendered gradients and the tree lighting are
   // both derived from these values, so the whole scene stays consistent.
-  const skyState = { hour: 12, haze: 0.35, glow: 0.6, exposure: 1.0 };
+  const skyState = { hour: 12, haze: 0.35, glow: 0.6, exposure: 1.0, season: 'summer' };
+  const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
 
   // Ordered post-effect stack, driven by the Camera tool UI
   const cameraState = {
@@ -151,6 +209,15 @@
     return `rgba(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(
       c[2]
     )}, ${clamp(alpha * c[3], 0, 1).toFixed(3)})`;
+  }
+
+  function tintColor(color, tint, amount) {
+    const a = parseColor(color);
+    const b = parseColor(tint);
+    const k = clamp(amount, 0, 1);
+    return `rgba(${Math.round(lerp(a[0], b[0], k))}, ${Math.round(
+      lerp(a[1], b[1], k)
+    )}, ${Math.round(lerp(a[2], b[2], k))}, ${a[3].toFixed(3)})`;
   }
 
   // Sky palettes -------------------------------------------------------------
@@ -411,8 +478,60 @@
     };
   }
 
+  // Seasonal grading shifts the time-of-day palette without breaking the
+  // lighting pipeline: every colour stays in sync for HDR, trees and weather.
+  const SEASON_GRADES = {
+    spring: {
+      skyTint: '#c7ece2', skyMix: 0.14, horizonTint: '#ffe0ea', horizonMix: 0.25,
+      hazeTint: '#e6f4ec', hazeMix: 0.35, hazeStrength: 1.07,
+      ambientTint: '#b6d4bc', ambientMix: 0.22, lightTint: '#fff5e2', lightMix: 0.18,
+      shadowTint: '#1b2a2a', shadowMix: 0.14, sunTint: '#ffe9c9', sunMix: 0.12,
+      glowMix: 0.15, sunIntensity: 1.03, groundMix: 0.12
+    },
+    summer: {
+      skyTint: '#4f95d8', skyMix: 0.06, horizonTint: '#e8f4ff', horizonMix: 0.08,
+      hazeTint: '#d8eaf2', hazeMix: 0.08, hazeStrength: 1.0,
+      ambientTint: '#7a8c96', ambientMix: 0.08, lightTint: '#fffdf0', lightMix: 0.08,
+      shadowTint: '#1c2026', shadowMix: 0.05, sunTint: '#fffbe8', sunMix: 0.05,
+      glowMix: 0.05, sunIntensity: 1.04, groundMix: 0.04
+    },
+    autumn: {
+      skyTint: '#e7c193', skyMix: 0.18, horizonTint: '#ffb266', horizonMix: 0.36,
+      hazeTint: '#e9b07a', hazeMix: 0.42, hazeStrength: 1.12,
+      ambientTint: '#c4a070', ambientMix: 0.26, lightTint: '#ffd190', lightMix: 0.3,
+      shadowTint: '#2a1b14', shadowMix: 0.2, sunTint: '#ffc074', sunMix: 0.26,
+      glowMix: 0.28, sunIntensity: 0.98, groundMix: 0.16
+    },
+    winter: {
+      skyTint: '#b4c4d8', skyMix: 0.3, horizonTint: '#e6eef8', horizonMix: 0.4,
+      hazeTint: '#dbe5ef', hazeMix: 0.5, hazeStrength: 1.18,
+      ambientTint: '#b9c8db', ambientMix: 0.34, lightTint: '#edf3ff', lightMix: 0.34,
+      shadowTint: '#2b3648', shadowMix: 0.26, sunTint: '#f1f6ff', sunMix: 0.34,
+      glowMix: 0.25, sunIntensity: 0.82, groundMix: 0.3
+    }
+  };
+
+  function gradeSeason(sky) {
+    const season = SEASON_GRADES[skyState.season] ? skyState.season : 'summer';
+    const g = SEASON_GRADES[season];
+    const last = sky.sky.length - 1;
+    sky.season = season;
+    sky.sky = sky.sky.map((color, i) =>
+      i >= last - 1 ? tintColor(color, g.horizonTint, g.horizonMix) : tintColor(color, g.skyTint, g.skyMix));
+    sky.ground = sky.ground.map((color) => tintColor(color, g.skyTint, g.groundMix));
+    sky.hazeColor = tintColor(sky.hazeColor, g.hazeTint, g.hazeMix);
+    sky.hazeStrength *= g.hazeStrength;
+    sky.ambient = tintColor(sky.ambient, g.ambientTint, g.ambientMix);
+    sky.lightColor = tintColor(sky.lightColor, g.lightTint, g.lightMix);
+    sky.shadowColor = tintColor(sky.shadowColor, g.shadowTint, g.shadowMix);
+    sky.sun.color = tintColor(sky.sun.color, g.sunTint, g.sunMix);
+    sky.sun.glow = tintColor(sky.sun.glow, g.sunTint, g.glowMix);
+    sky.sun.intensity *= g.sunIntensity;
+    return sky;
+  }
+
   function getSky() {
-    const sky = interpolateSky(skyState.hour);
+    const sky = gradeSeason(interpolateSky(skyState.hour));
     // Soil colours retain the same time-of-day illumination as the original earth.
     const reference = [groundPresets.woodland.farColor, '#332b1f', groundPresets.woodland.nearColor];
     const colors = [groundState.farColor, mixColor(groundState.farColor, groundState.nearColor, 0.48), groundState.nearColor];
@@ -442,6 +561,7 @@
     groundY = height * (1 - groundState.size);
     hdr?.setGroundY(groundY);
     drawBackground();
+    requestRender();
     if (previousSize !== groundState.size) {
       for (const tool of tools.values()) tool.onResize?.(api);
     }
@@ -585,7 +705,9 @@
     if (patch.exposure != null) {
       skyState.exposure = clamp(parseFloat(patch.exposure), 0.1, 3);
     }
+    if (SEASONS.includes(patch.season)) skyState.season = patch.season;
     drawBackground();
+    requestRender();
     emit('skychange', getSky());
   }
 
@@ -600,6 +722,7 @@
       }));
     }
     hdr?.setCamera(cameraState);
+    requestRender();
   }
 
   function getCameraState() {
@@ -609,8 +732,9 @@
     };
   }
 
-  function notifyLayer(name) {
-    hdr?.markDirty(name);
+  function notifyLayer(name, rect) {
+    hdr?.markDirty(name, rect);
+    requestRender();
     emit('layerchange', name);
   }
 
@@ -628,6 +752,7 @@
     inputCanvas.width = viewportWidth;
     inputCanvas.height = viewportHeight;
     if (width) {
+      hdr?.resize(viewportWidth, viewportHeight, width, height, groundY);
       if (wasFit) showEntireScene();
       else {
         view.zoom = Math.max(fitZoom(), view.zoom);
@@ -635,6 +760,7 @@
         view.y = viewportHeight / 2 - centerY * view.zoom;
         updateView();
       }
+      requestRender();
       return;
     }
     // Keep a larger, fixed world independent of the window and view camera.
@@ -649,17 +775,19 @@
     }
 
     if (hdr) {
-      hdr.resize(width, height, groundY);
+      hdr.resize(viewportWidth, viewportHeight, width, height, groundY);
       hdr.markDirty('wood');
       hdr.markDirty('leaf');
       hdr.markDirty('folliage');
       hdr.markDirty('cloud');
+      hdr.markDirty('snow');
     }
 
     drawBackground();
     emit('resize', api);
     for (const tool of tools.values()) tool.onResize?.(api);
     showEntireScene();
+    requestRender();
   }
 
   function getPos(e) {
@@ -796,11 +924,11 @@
       ctx.clearRect(0, 0, width, height);
     }
     if (hdr) {
-      hdr.markDirty('wood');
-      hdr.markDirty('leaf');
-      hdr.markDirty('folliage');
-      hdr.markDirty('cloud');
+      for (const name of ['cloud', 'hill', 'water', 'wood', 'leaf', 'folliage', 'rock', 'snow']) {
+        hdr.markDirty(name);
+      }
     }
+    requestRender();
     for (const tool of tools.values()) tool.onReset?.(api);
   }
 
@@ -885,6 +1013,13 @@
     setCamera,
     getCameraState,
     notifyLayer,
+    requestOverlay,
+    setOverlayRenderer,
+    addOverlayRenderer,
+    getHabitat: () => ({
+      flowers: tools.get('folliage')?.getFlowerAnchors?.() || [],
+      branches: tools.get('tree')?.getBranchAnchors?.() || []
+    }),
     showEntireScene,
     getViewState: () => ({ ...view, width: viewportWidth, height: viewportHeight, fit: fitZoom() }),
 
@@ -906,10 +1041,14 @@
     for (const tool of tools.values()) {
       tool.tick?.(time, api);
     }
-    if (hdr) {
-      renderHDR();
+    if (frameNeeded || overlayNeeded) {
+      if (frameNeeded && hdr) {
+        renderHDR();
+      }
+      renderView();
+      frameNeeded = false;
+      overlayNeeded = false;
     }
-    renderView();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

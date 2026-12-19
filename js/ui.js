@@ -14,6 +14,7 @@
   const roughnessInput = document.getElementById('roughness');
   const barkSelect = document.getElementById('barkStyle');
   const foliageSelect = document.getElementById('foliagePalette');
+  const treeSpeciesSelect = document.getElementById('treeSpecies');
 
   const skyPanel = document.getElementById('skyPanel');
   const closeSkyPanelBtn = document.getElementById('closeSkyPanel');
@@ -26,7 +27,9 @@
   const exposureInput = document.getElementById('exposure');
   const exposureValue = document.getElementById('exposureValue');
   const skyPresets = document.getElementById('skyPresets');
+  const seasonPresets = document.getElementById('seasonPresets');
   const skySwatches = document.getElementById('skySwatches');
+  let selectedSeason = engine.getSkyState().season;
 
   const cameraPanel = document.getElementById('cameraPanel');
   const closeCameraPanelBtn = document.getElementById('closeCameraPanel');
@@ -98,7 +101,8 @@
       organic: parseFloat(organicInput.value),
       roughness: parseFloat(roughnessInput.value),
       bark: barkSelect.value,
-      foliage: foliageSelect.value
+      foliage: foliageSelect.value,
+      species: treeSpeciesSelect.value
     });
   }
 
@@ -252,10 +256,24 @@
   bindRange(roughnessInput, document.getElementById('roughnessValue'));
   bindSelect(barkSelect);
   bindSelect(foliageSelect);
+  treeSpeciesSelect.addEventListener('change', () => {
+    const species = treeSpeciesSelect.value;
+    if (species === 'pine') {
+      barkSelect.value = 'pine';
+      foliageSelect.value = 'pine';
+    } else if (species === 'japanese') {
+      barkSelect.value = 'acer';
+      foliageSelect.value = 'maple';
+    } else if (foliageSelect.value === 'pine') {
+      foliageSelect.value = 'summer';
+    }
+    applySettings();
+  });
 
   // Ground-cover controls apply to new strokes; previous strokes retain their
   // own settings for deterministic undo, resizing, and time-of-day relighting.
   const folliageInputs = Array.from(document.querySelectorAll('[data-folliage]'));
+  const folliageColorInputs = Array.from(document.querySelectorAll('[data-folliage-color]'));
   function syncGrassHeightLimit() {
     const input = document.getElementById('grassMaxHeight');
     input.max = Math.max(12, Math.ceil(engine.height));
@@ -263,10 +281,17 @@
   }
   function applyFolliageSettings() {
     if (engine.activeToolId !== 'folliage') return;
-    engine.setSettings(Object.fromEntries(folliageInputs.map((input) => [
+    const patch = Object.fromEntries(folliageInputs.map((input) => [
       input.dataset.folliage, parseFloat(input.value)
-    ])));
+    ]));
+    folliageColorInputs.forEach((input) => {
+      patch[input.dataset.folliageColor] = input.value;
+    });
+    engine.setSettings(patch);
   }
+  folliageColorInputs.forEach((input) => {
+    input.addEventListener('input', applyFolliageSettings);
+  });
   folliageInputs.forEach((input) => {
     const sync = () => {
       const key = input.dataset.folliage;
@@ -341,24 +366,33 @@
     });
   }
 
+  function updateSeasonPresetState() {
+    seasonPresets.querySelectorAll('.chip').forEach((chip) => {
+      chip.classList.toggle('active', chip.dataset.season === selectedSeason);
+      chip.setAttribute('aria-pressed', String(chip.dataset.season === selectedSeason));
+    });
+  }
+
   function applySky() {
     const hour = parseFloat(timeOfDayInput.value);
     const haze = parseFloat(hazeInput.value);
     const glow = parseFloat(glowInput.value);
     const exposure = parseFloat(exposureInput.value);
 
-    engine.setSky({ hour, haze, glow, exposure });
+    engine.setSky({ hour, haze, glow, exposure, season: selectedSeason });
 
     timeOfDayValue.textContent = formatHour(hour);
     hazeValue.textContent = `${Math.round(haze * 100)}%`;
     glowValue.textContent = `${Math.round(glow * 100)}%`;
     exposureValue.textContent = `${exposure.toFixed(2)}\u00d7`;
     updateSkyPresetState();
+    updateSeasonPresetState();
     renderSkySwatches();
   }
 
   function syncSkyControls() {
     const state = engine.getSkyState();
+    selectedSeason = state.season;
     timeOfDayInput.value = state.hour;
     hazeInput.value = state.haze;
     glowInput.value = state.glow;
@@ -368,6 +402,7 @@
     glowValue.textContent = `${Math.round(state.glow * 100)}%`;
     exposureValue.textContent = `${state.exposure.toFixed(2)}\u00d7`;
     updateSkyPresetState();
+    updateSeasonPresetState();
     renderSkySwatches();
   }
 
@@ -378,6 +413,13 @@
   skyPresets.querySelectorAll('.chip').forEach((chip) => {
     chip.addEventListener('click', () => {
       timeOfDayInput.value = chip.dataset.hour;
+      applySky();
+    });
+  });
+
+  seasonPresets.querySelectorAll('.chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      selectedSeason = chip.dataset.season;
       applySky();
     });
   });

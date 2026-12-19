@@ -24,6 +24,8 @@
   let scale = 2;
   let dirty = false;
   let previewDirty = false;
+  let shadeDirty = null;
+  let fullShadePending = true;
 
   // Gradient Perlin noise with a stable shuffled permutation, then fBm octaves.
   const permutation = (() => {
@@ -73,6 +75,14 @@
     const maxX = Math.min(gridWidth - 1, Math.ceil((x + rx * 1.15) / scale));
     const minY = Math.max(0, Math.floor((y - ry * 1.15) / scale));
     const maxY = Math.min(gridHeight - 1, Math.ceil((y + ry * 1.15) / scale));
+    if (!shadeDirty) {
+      shadeDirty = { x0: minX, y0: minY, x1: maxX + 1, y1: maxY + 1 };
+    } else {
+      shadeDirty.x0 = Math.min(shadeDirty.x0, minX);
+      shadeDirty.y0 = Math.min(shadeDirty.y0, minY);
+      shadeDirty.x1 = Math.max(shadeDirty.x1, maxX + 1);
+      shadeDirty.y1 = Math.max(shadeDirty.y1, maxY + 1);
+    }
     for (let gy = minY; gy <= maxY; gy++) {
       const py = (gy + 0.5) * scale;
       const ny = (py - y) / ry;
@@ -95,43 +105,85 @@
     }
   }
 
-  function paintStroke(stroke) {
+  function paintStroke(stroke, resume = false) {
     const opts = stroke.settings;
     const points = stroke.points;
     if (!points.length) return;
-    const first = points[0];
-    stamp(first.x * engine.width, first.y * engine.height, opts, stroke.seed);
-    let carry = 0;
-    for (let i = 1; i < points.length; i++) {
-      const a = { x: points[i - 1].x * engine.width, y: points[i - 1].y * engine.height };
-      const b = { x: points[i].x * engine.width, y: points[i].y * engine.height };
-      const length = Math.hypot(b.x - a.x, b.y - a.y);
-      const spacing = Math.max(3, opts.size * 0.1 * lerp(1, 0.3, opts.perspective));
-      for (let d = spacing - carry; d <= length; d += spacing) {
-        const t = d / length;
-        stamp(lerp(a.x, b.x, t), lerp(a.y, b.y, t), opts, stroke.seed);
+    const state = resume
+      ? (stroke._paint || (stroke._paint = { processed: -1, carry: 0 }))
+      : (stroke._paint = { processed: -1, carry: 0 });
+    const spacing = Math.max(3, opts.size * 0.1 * lerp(1, 0.3, opts.perspective));
+    if (state.processed < 0) {
+      const first = points[0];
+      stamp(first.x * engine.width, first.y * engine.height, opts, stroke.seed);
+      state.processed = 0;
+    }
+    for (let i = state.processed + 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      const ax = a.x * engine.width;
+      const ay = a.y * engine.height;
+      const bx = b.x * engine.width;
+      const by = b.y * engine.height;
+      const length = Math.hypot(bx - ax, by - ay);
+      if (length <= 0) {
+        state.processed = i;
+        continue;
       }
-      carry = (carry + length) % spacing;
+      for (let d = spacing - state.carry; d <= length; d += spacing) {
+        const t = d / length;
+        stamp(lerp(ax, bx, t), lerp(ay, by, t), opts, stroke.seed);
+      }
+      state.carry = (state.carry + length) % spacing;
+      state.processed = i;
     }
   }
 
-  function shade() {
+  function shade(forceFull = false) {
     if (!gridWidth || !gridHeight) return;
+    const full = forceFull || fullShadePending || !shadeDirty;
+    let rx0 = 0;
+    let ry0 = 0;
+    let rx1 = gridWidth;
+    let ry1 = gridHeight;
+    if (!full) {
+      // Neighbour sampling reaches 7 cells upward, so pad the dirty region.
+      const margin = 8;
+      rx0 = Math.max(0, shadeDirty.x0 - margin);
+      ry0 = Math.max(0, shadeDirty.y0 - margin);
+      rx1 = Math.min(gridWidth, shadeDirty.x1 + margin);
+      ry1 = Math.min(gridHeight, shadeDirty.y1 + margin);
+    }
+    shadeDirty = null;
+    fullShadePending = false;
+    if (rx1 <= rx0 || ry1 <= ry0) {
+      dirty = false;
+      return;
+    }
+
     const sky = engine.getSky();
     const light = engine.getLighting();
     const ambient = engine.parseColor(sky.sky[1]);
     const horizonColor = engine.parseColor(sky.hazeColor);
     const sun = engine.parseColor(sky.lightColor);
     const shadow = engine.parseColor(sky.shadowColor);
-    const image = surfaceCtx.createImageData(gridWidth, gridHeight);
+    const rw = rx1 - rx0;
+    const rh = ry1 - ry0;
+    const image = surfaceCtx.createImageData(rw, rh);
     const data = image.data;
     const sample = (x, y) => density[clamp(y, 0, gridHeight - 1) * gridWidth + clamp(x, 0, gridWidth - 1)];
     const sunX = sky.sun.x * engine.width;
     const sunY = sky.sun.y * engine.groundY;
-    for (let y = 0; y < gridHeight; y++) {
+    const worldW = Math.max(1, engine.width);
+    const worldH = Math.max(1, engine.groundY);
+    const intensity = light.intensity;
+    const skyFill = [0, 1, 2].map((channel) =>
+      ambient[channel] * (0.18 + intensity * 0.12) + (18 + 35 * intensity));
+    for (let y = ry0; y < ry1; y++) {
       const py = (y + 0.5) * scale;
       const depth = clamp(py / engine.groundY, 0, 1);
-      for (let x = 0; x < gridWidth; x++) {
+      const rowOut = (y - ry0) * rw;
+      for (let x = rx0; x < rx1; x++) {
         const i = y * gridWidth + x;
         const d = density[i];
         if (d < 0.002) continue;
@@ -141,8 +193,8 @@
         const dx = (sample(x + 1, y) - sample(x - 1, y)) * settings.bump * 5;
         const dy = (sample(x, y + 1) - sample(x, y - 1)) * settings.bump * 5;
         const normalLength = Math.hypot(dx, dy, 1);
-        const lx = (sunX - px) / Math.max(1, engine.width) * 2.5;
-        const ly = (sunY - py) / Math.max(1, engine.groundY) * 2.5 - 0.35;
+        const lx = (sunX - px) / worldW * 2.5;
+        const ly = (sunY - py) / worldH * 2.5 - 0.35;
         const lz = 0.65;
         const lightLength = Math.hypot(lx, ly, lz);
         const diffuse = Math.max(0, (-dx * lx - dy * ly + lz) / (normalLength * lightLength));
@@ -152,23 +204,23 @@
         const above = sample(x, y - 3) + sample(x, y - 7) * 0.55;
         const underside = clamp((above - d * 0.45) * 0.7 + Math.max(0, -dy) * 0.12, 0, 1);
         const transmission = Math.exp(-d * (0.35 + underside) * settings.shadow);
-        const sunlit = (0.35 + diffuse * 0.65) * transmission * light.intensity;
+        const sunlit = (0.35 + diffuse * 0.65) * transmission * intensity;
         const darkness = settings.shadow * thick * (0.25 + underside * 0.65);
-        const rim = Math.pow(1 - thick, 2) * diffuse * light.intensity * 0.18;
+        const rim = Math.pow(1 - thick, 2) * diffuse * intensity * 0.18;
         const haze = Math.pow(depth, 5) * settings.perspective * 0.55;
+        const out = (rowOut + x - rx0) * 4;
         for (let channel = 0; channel < 3; channel++) {
-          const skyFill = ambient[channel] * (0.18 + light.intensity * 0.12) +
-            (18 + 35 * light.intensity);
           const direct = sun[channel] * (sunlit * 0.5 + rim);
-          const base = (skyFill + direct + 16 * light.intensity) * (1 - darkness * 0.55);
+          const base = (skyFill[channel] + direct + 16 * intensity) * (1 - darkness * 0.55);
           const shaded = lerp(base, shadow[channel] * 1.3, darkness * 0.15);
-          data[i * 4 + channel] = clamp(lerp(shaded, horizonColor[channel], haze), 0, 255);
+          data[out + channel] = clamp(lerp(shaded, horizonColor[channel], haze), 0, 255);
         }
-        data[i * 4 + 3] = Math.round((1 - Math.exp(-d * 1.3)) * 255);
+        data[out + 3] = Math.round((1 - Math.exp(-d * 1.3)) * 255);
       }
     }
-    surfaceCtx.putImageData(image, 0, 0);
-    ctx.clearRect(0, 0, engine.width, engine.height);
+    surfaceCtx.putImageData(image, rx0, ry0);
+    const groundHeight = Math.min(engine.height, engine.groundY + 1);
+    ctx.clearRect(0, 0, engine.width, groundHeight);
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, engine.width, engine.groundY);
@@ -176,18 +228,30 @@
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(surface, 0, 0, gridWidth * scale, gridHeight * scale);
     ctx.restore();
-    engine.notifyLayer('cloud');
+    if (full) {
+      engine.notifyLayer('cloud');
+    } else {
+      const wx0 = rx0 * scale;
+      const wy0 = ry0 * scale;
+      const wx1 = Math.min(engine.width, rx1 * scale);
+      const wy1 = Math.min(engine.groundY, ry1 * scale);
+      if (wx1 > wx0 && wy1 > wy0) {
+        engine.notifyLayer('cloud', { x: wx0, y: wy0, w: wx1 - wx0, h: wy1 - wy0 });
+      }
+    }
     dirty = false;
   }
 
   function rebuild() {
     density.fill(0);
+    shadeDirty = null;
+    fullShadePending = true;
     for (const stroke of strokes) paintStroke(stroke);
     committed.set(density);
     if (current) paintStroke(current);
     previewDirty = false;
     dirty = true;
-    shade();
+    shade(true);
   }
 
   function append(pos) {
@@ -204,23 +268,33 @@
     if (!current) return;
     if (event?.type !== 'pointercancel') {
       if (pos) append(pos);
-      density.set(committed);
-      paintStroke(current);
+      paintStroke(current, true);
       strokes.push(current);
       committed.set(density);
-    } else density.set(committed);
-    current = null;
-    previewDirty = false;
-    dirty = true;
-    shade();
+      current = null;
+      previewDirty = false;
+      dirty = true;
+      shade();
+    } else {
+      density.set(committed);
+      current = null;
+      previewDirty = false;
+      dirty = true;
+      shade(true);
+    }
   }
 
-  engine.on('skychange', () => { dirty = true; shade(); });
+  engine.on('skychange', () => {
+    dirty = true;
+    fullShadePending = true;
+    shade(true);
+  });
   engine.registerTool('cloud', {
     label: 'Cloud',
     hint: 'Paint the sky • Overlap translucent strokes to build denser, shaded clouds',
     onPointerDown(pos, event) {
       if (event.button !== 0 || pos.y >= engine.groundY) return;
+      density.set(committed);
       current = { seed: Math.random() * 500, settings: { ...settings }, points: [] };
       current.points.push({ x: clamp(pos.x, 0, engine.width) / engine.width, y: Math.max(0, pos.y) / engine.height });
       previewDirty = true;
@@ -236,6 +310,8 @@
       gridHeight = Math.max(1, Math.ceil(engine.groundY / scale));
       surface.width = gridWidth;
       surface.height = gridHeight;
+      shadeDirty = null;
+      fullShadePending = true;
       density = new Float32Array(gridWidth * gridHeight);
       committed = new Float32Array(density.length);
       rebuild();
@@ -249,7 +325,10 @@
         if (patch[key] != null && Number.isFinite(value)) settings[key] = clamp(value, ...bounds);
       }
       settings.octaves = Math.round(settings.octaves);
-      if (settings.bump !== previousBump || settings.shadow !== previousShadow) dirty = true;
+      if (settings.bump !== previousBump || settings.shadow !== previousShadow) {
+        fullShadePending = true;
+        dirty = true;
+      }
     },
     actions: {
       undoStroke() { current = null; strokes.pop(); rebuild(); },
@@ -257,8 +336,7 @@
     },
     tick() {
       if (previewDirty) {
-        density.set(committed);
-        if (current) paintStroke(current);
+        if (current) paintStroke(current, true);
         previewDirty = false;
         dirty = true;
       }

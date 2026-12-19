@@ -10,7 +10,8 @@
   const settings = {
     flowerAmount: 60, flowerSize: 7,
     brushSize: 42, maxHeight: 48, density: 0.65, bend: 0.35,
-    mossMix: 0.55, variation: 0.6, noiseScale: 80, octaves: 4
+    mossMix: 0.55, variation: 0.6, noiseScale: 80, octaves: 4,
+    color: '#5c9f3a', accentColor: '#c9d653'
   };
   const limits = {
     flowerAmount: [10, 160], flowerSize: [3, 18],
@@ -29,6 +30,7 @@
   let bladeIndex = 0;
   let flowers = [];
   let fallingFlowers = [];
+  let detachedFlowers = [];
   let settledDirty = true;
   let windForce = 0;
   let windPhase = 0;
@@ -142,6 +144,7 @@
   }
 
   function flowerPosition(flower) {
+    if (flower.detached) return { x: flower.x, y: flower.y };
     const tip = grassTips.get(flower.target);
     if (!tip) return null;
     const t = Math.min(1, flower.progress);
@@ -189,6 +192,7 @@
     }
     if (activeStroke) renderStroke(activeStroke);
     renderFlowers(fallingFlowers);
+    renderFlowers(detachedFlowers);
     engine.notifyLayer('folliage');
     dirty = false;
   }
@@ -254,12 +258,31 @@
     return clamp(0.5 + value / weight * 0.85, 0, 1);
   }
 
-  function green(x, y, opts, light, moss = false) {
+  const foliageColorCache = new Map();
+  function parseFoliageColor(color) {
+    let cached = foliageColorCache.get(color);
+    if (!cached) {
+      const parsed = engine.parseColor(color);
+      cached = [parsed[0], parsed[1], parsed[2]];
+      foliageColorCache.set(color, cached);
+    }
+    return cached;
+  }
+
+  function foliageColor(x, y, opts, light, moss = false) {
     const n = (octaves(x, y, opts) - 0.5) * opts.variation;
-    const hue = (moss ? 83 : 102) + n * 48;
-    const saturation = (moss ? 37 : 43) + n * 16;
-    const brightness = (moss ? 22 : 27) + n * 28;
-    return `hsl(${hue.toFixed(1)}, ${saturation.toFixed(1)}%, ${clamp(brightness * (0.25 + light.intensity * 0.85), 4, 65).toFixed(1)}%)`;
+    const primary = parseFoliageColor(
+      moss ? (opts.accentColor || opts.color || '#c9d653') : (opts.color || '#5c9f3a'));
+    const secondary = parseFoliageColor(
+      moss ? (opts.color || '#5c9f3a') : (opts.accentColor || '#c9d653'));
+    const mix = clamp((moss ? 0.45 : 0.2) + n * 1.4, 0, 1);
+    const tone = (moss ? 0.58 : 1) * clamp(0.9 + n * 0.35, 0.55, 1.35);
+    const intensity = light.intensity == null ? 0.8 : light.intensity;
+    const exposure = tone * (0.24 + intensity * 0.8);
+    const r = clamp(lerp(primary[0], secondary[0], mix) * exposure, 0, 255);
+    const g = clamp(lerp(primary[1], secondary[1], mix) * exposure, 0, 255);
+    const b = clamp(lerp(primary[2], secondary[2], mix) * exposure, 0, 255);
+    return `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`;
   }
 
   function drawBlade(x, y, length, lean, thickness, color, light) {
@@ -300,7 +323,7 @@
         const my = y + Math.sin(angle) * r * 0.38;
         const size = (1 + rnd() * 3.8) * perspective;
         ctx.globalAlpha = mossAmount * (0.32 + rnd() * 0.45);
-        ctx.fillStyle = green(mx, my, opts, light, true);
+        ctx.fillStyle = foliageColor(mx, my, opts, light, true);
         ctx.beginPath();
         ctx.ellipse(mx, my, size * 2, size * 0.8, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -324,7 +347,7 @@
     roots.sort((a, b) => a.y - b.y);
     for (const root of roots) {
       drawBlade(root.x, root.y, root.length, root.lean * root.length,
-        root.width, green(root.x, root.y, opts, light), light);
+        root.width, foliageColor(root.x, root.y, opts, light), light);
       const id = `${renderingStroke.id}:${bladeIndex++}`;
       const tipX = root.x + root.lean * root.length;
       const tipY = root.y - root.length;
@@ -419,12 +442,34 @@
   }
 
   engine.on('skychange', redraw);
-  engine.on('windgust', ({ force }) => {
+  engine.on('windgust', ({ force, seasonal }) => {
     windForce = force;
+    if (seasonal) {
+      for (const flower of [...flowers, ...fallingFlowers]) {
+        if (flower.progress < 0) continue;
+        const position = flowerPosition(flower);
+        if (!position) continue;
+        detachedFlowers.push({
+          ...flower, ...position, detached: true, progress: 0,
+          vx: force * (2 + Math.random() * 2), vy: -12 - Math.random() * 25,
+          age: 0, life: 3 + Math.random() * 2, delay: Math.random() * 0.6
+        });
+      }
+      flowers = [];
+      fallingFlowers = [];
+      settledDirty = true;
+    }
     dirty = true;
   });
   engine.registerTool('folliage', {
     label: 'Folliage',
+    getFlowerState: () => ({ attached: flowers.length, incoming: fallingFlowers.length, detached: detachedFlowers.length, windForce }),
+    getFlowerAnchors() {
+      return flowers.map((flower) => {
+        const position = flowerPosition(flower);
+        return position && { ...position, id: flower.target, size: flower.size };
+      }).filter(Boolean);
+    },
     hint: 'Start on the ground • Pull up for grass • Add a Wildflower Shower in properties',
     onPointerDown(pos, event) {
       if (event.button !== 0 || pos.y < engine.groundY - 3) return;
@@ -446,6 +491,7 @@
       strokes = [];
       flowers = [];
       fallingFlowers = [];
+      detachedFlowers = [];
       windForce = 0;
       activeStroke = null;
       redraw();
@@ -455,11 +501,14 @@
         const value = Number(patch[key]);
         if (patch[key] != null && Number.isFinite(value)) settings[key] = clamp(value, ...bounds);
       }
+      for (const key of ['color', 'accentColor']) {
+        if (typeof patch[key] === 'string' && /^#[0-9a-f]{6}$/i.test(patch[key])) settings[key] = patch[key];
+      }
       settings.octaves = Math.round(settings.octaves);
     },
     actions: {
       wildflowerShower,
-      clearFlowers() { flowers = []; fallingFlowers = []; settledDirty = true; dirty = true; },
+      clearFlowers() { flowers = []; fallingFlowers = []; detachedFlowers = []; settledDirty = true; dirty = true; },
       undoStroke() { activeStroke = null; strokes.pop(); redraw(); },
       clearCover() { activeStroke = null; strokes = []; redraw(); }
     },
@@ -469,8 +518,23 @@
       const wasWindy = windForce !== 0;
       windForce *= Math.exp(-2.5 * delta);
       if (Math.abs(windForce) < 0.02) windForce = 0;
-      if (!dirty && !fallingFlowers.length && !windForce && !wasWindy) return;
+      if (!dirty && !fallingFlowers.length && !detachedFlowers.length && !windForce && !wasWindy) return;
       windPhase += delta * 1.5;
+      for (let i = detachedFlowers.length - 1; i >= 0; i--) {
+        const flower = detachedFlowers[i];
+        flower.delay -= delta;
+        if (flower.delay > 0) continue;
+        flower.age += delta;
+        flower.progress += delta;
+        flower.vy += delta * 80;
+        flower.vx *= Math.exp(-delta * 0.3);
+        flower.x += (flower.vx + windForce * 2 + Math.sin(flower.phase + flower.age * 6) * 12) * delta;
+        flower.y += flower.vy * delta;
+        flower.angle += delta * 1.5;
+        if (flower.age >= flower.life || flower.y > engine.height + flower.size || flower.x < -flower.size || flower.x > engine.width + flower.size) {
+          detachedFlowers.splice(i, 1);
+        }
+      }
       if (windForce) {
         const remaining = flowers.filter((flower) => !flowerOutOfBounds(flower, flowerPosition(flower)));
         if (remaining.length !== flowers.length) settledDirty = true;

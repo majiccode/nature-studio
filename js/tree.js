@@ -11,7 +11,8 @@
     organic: 0.9,
     roughness: 1,
     bark: 'oak',
-    foliage: 'summer'
+    foliage: 'summer',
+    species: 'broadleaf'
   };
 
   let width = 0;
@@ -444,21 +445,47 @@
     summer: ['#2d5a27', '#3a7532', '#4c9141', '#6ab04c', '#8bc34a', '#1e421a'],
     autumn: ['#c0392b', '#d35400', '#e67e22', '#f39c12', '#f1c40f', '#8e281d'],
     sakura: ['#ffb7c5', '#ff9eb5', '#ffcce0', '#f78da7', '#fff0f5', '#e86f8c'],
-    meadow: ['#4c9141', '#8bc34a', '#f1c40f', '#e67e22', '#ffb7c5', '#3a7532']
+    meadow: ['#4c9141', '#8bc34a', '#f1c40f', '#e67e22', '#ffb7c5', '#3a7532'],
+    pine: ['#2f5d3a', '#3a6b45', '#4f7d4a', '#73955a', '#95a86a', '#254d33'],
+    maple: ['#a61e22', '#c5262a', '#d94a32', '#e8783a', '#f2a541', '#7f1d27']
   };
+
+  function currentLeafShape() {
+    if (settings.species === 'pine') return 'pine';
+    if (settings.species === 'japanese') return 'maple';
+    if (settings.foliage === 'pine') return 'pine';
+    if (settings.foliage === 'maple') return 'maple';
+    return 'broadleaf';
+  }
+
+  function currentLeafPalette() {
+    return LEAF_PALETTES[settings.foliage] || LEAF_PALETTES.summer;
+  }
+
+  function randomLeafVariant() {
+    return Math.floor(Math.random() * 4);
+  }
+
+  function randomLeafSize() {
+    const shape = currentLeafShape();
+    if (shape === 'pine') return 8 + Math.random() * 7;
+    if (shape === 'maple') return 6 + Math.random() * 6;
+    return 5 + Math.random() * 5;
+  }
 
   // Bake organic silhouettes and relief once, just as bark uses a height map.
   // Coloured, sun-lit sprites are shared by the moving leaves, so no pixel
   // readbacks or procedural noise are needed in the animation loop.
-  const leafSurfaces = [];
+  const leafSurfaces = new Map();
   const leafSprites = new Map();
   const LEAF_TEX_W = 64;
   const LEAF_TEX_H = 96;
   const LEAF_LIGHT_STEPS = 16;
   let leafLight = null;
 
-  function getLeafSurface(variant) {
-    if (leafSurfaces[variant]) return leafSurfaces[variant];
+  function getLeafSurface(shape, variant) {
+    const surfaceKey = `${shape}:${variant}`;
+    if (leafSurfaces.has(surfaceKey)) return leafSurfaces.get(surfaceKey);
     const w = LEAF_TEX_W;
     const h = LEAF_TEX_H;
     const count = w * h;
@@ -467,39 +494,139 @@
     const tone = new Float32Array(count);
     const veins = new Float32Array(count);
     const normals = new Float32Array(count * 3);
-    const noise = makePerlin(7817 + variant * 431);
-    const breadth = [0.54, 0.63, 0.46, 0.57][variant];
-    const bend = [-0.08, 0.07, 0.1, -0.04][variant];
+    const noise = makePerlin(7817 + variant * 431 +
+      (shape === 'pine' ? 9000 : shape === 'maple' ? 18000 : 0));
 
-    for (let py = 0; py < h; py++) {
-      const y = ((py + 0.5) / h - 0.5) * 2.4;
-      const t = (y + 1) / 1.8;
-      if (t <= 0 || t >= 1) continue;
-      const center = bend * Math.sin(t * Math.PI);
-      const profile = breadth * Math.pow(Math.sin(t * Math.PI), 0.78)
-        * (0.86 + t * 0.2);
-      for (let px = 0; px < w; px++) {
-        const i = py * w + px;
-        const x = ((px + 0.5) / w - 0.5) * 1.6 - center;
-        const side = x < 0 ? -1 : 1;
-        // Fine teeth, asymmetric margins and a tapered tip replace the triangle.
-        const edge = profile * (1 + side * 0.045
-          + 0.026 * Math.sin(t * Math.PI * 32 + side * 0.7 + variant));
-        alpha[i] = clamp((edge - Math.abs(x)) / 0.025 + 0.5, 0, 1);
-        const across = clamp(x / edge, -1, 1);
-        const grain = noise.fbm2(x * 13 + 4, t * 18, 3);
-        const mottle = noise.fbm2(x * 4 + 8, t * 6, 3);
-        const midrib = Math.exp(-Math.pow(x / 0.022, 2));
-        // Secondary veins sweep from the central rib toward the leaf tip.
-        const phase = (t + Math.abs(x) * 0.34 + side * 0.018) * 7;
-        const distance = Math.abs(phase - Math.round(phase));
-        const secondary = Math.exp(-Math.pow(distance / 0.055, 2))
-          * Math.pow(Math.max(0, 1 - Math.abs(across)), 0.35);
-        veins[i] = Math.max(midrib, secondary * 0.65);
-        relief[i] = 0.11 * (1 - across * across) * Math.sin(Math.PI * t)
-          + 0.025 * midrib + 0.012 * secondary + grain * 0.003;
-        tone[i] = 1 + mottle * 0.14 + grain * 0.035
-          - Math.pow(Math.abs(across), 5) * 0.1;
+    if (shape === 'broadleaf') {
+      const breadth = [0.54, 0.63, 0.46, 0.57][variant];
+      const bend = [-0.08, 0.07, 0.1, -0.04][variant];
+      for (let py = 0; py < h; py++) {
+        const y = ((py + 0.5) / h - 0.5) * 2.4;
+        const t = (y + 1) / 1.8;
+        if (t <= 0 || t >= 1) continue;
+        const center = bend * Math.sin(t * Math.PI);
+        const profile = breadth * Math.pow(Math.sin(t * Math.PI), 0.78)
+          * (0.86 + t * 0.2);
+        for (let px = 0; px < w; px++) {
+          const i = py * w + px;
+          const x = ((px + 0.5) / w - 0.5) * 1.6 - center;
+          const side = x < 0 ? -1 : 1;
+          // Fine teeth, asymmetric margins and a tapered tip replace the triangle.
+          const edge = profile * (1 + side * 0.045
+            + 0.026 * Math.sin(t * Math.PI * 32 + side * 0.7 + variant));
+          alpha[i] = clamp((edge - Math.abs(x)) / 0.025 + 0.5, 0, 1);
+          const across = clamp(x / edge, -1, 1);
+          const grain = noise.fbm2(x * 13 + 4, t * 18, 3);
+          const mottle = noise.fbm2(x * 4 + 8, t * 6, 3);
+          const midrib = Math.exp(-Math.pow(x / 0.022, 2));
+          // Secondary veins sweep from the central rib toward the leaf tip.
+          const phase = (t + Math.abs(x) * 0.34 + side * 0.018) * 7;
+          const distance = Math.abs(phase - Math.round(phase));
+          const secondary = Math.exp(-Math.pow(distance / 0.055, 2))
+            * Math.pow(Math.max(0, 1 - Math.abs(across)), 0.35);
+          veins[i] = Math.max(midrib, secondary * 0.65);
+          relief[i] = 0.11 * (1 - across * across) * Math.sin(Math.PI * t)
+            + 0.025 * midrib + 0.012 * secondary + grain * 0.003;
+          tone[i] = 1 + mottle * 0.14 + grain * 0.035
+            - Math.pow(Math.abs(across), 5) * 0.1;
+        }
+      }
+    } else if (shape === 'pine') {
+      // A fascicle of five or six fine needles fanning from a small sheath.
+      const baseY = 0.72;
+      const needleCount = variant % 2 === 0 ? 5 : 6;
+      const spread = 0.74 + (variant % 2) * 0.08;
+      const needles = [];
+      for (let k = 0; k < needleCount; k++) {
+        const t = needleCount === 1 ? 0 : k / (needleCount - 1);
+        const ang = -spread + t * spread * 2 + noise.noise1(k * 3.1 + 1) * 0.1;
+        const len = 1.16 + noise.noise1(k * 2.7 + 4) * 0.18 + (t - 0.5) * 0.1;
+        needles.push({
+          sx: Math.sin(ang),
+          sy: -Math.cos(ang),
+          len
+        });
+      }
+      for (let py = 0; py < h; py++) {
+        const y = ((py + 0.5) / h - 0.5) * 2.4;
+        for (let px = 0; px < w; px++) {
+          const i = py * w + px;
+          const x = ((px + 0.5) / w - 0.5) * 1.6;
+          const dx = x;
+          const dy = y - baseY;
+          let a = 0;
+          let vein = 0;
+          let height = 0;
+          for (const needle of needles) {
+            const proj = dx * needle.sx + dy * needle.sy;
+            if (proj < -0.04 || proj > needle.len + 0.05) continue;
+            const cross = Math.abs(dx * needle.sy - dy * needle.sx);
+            const taper = 1 - 0.55 * Math.pow(clamp(proj / needle.len, 0, 1), 1.5);
+            const halfWidth = 0.072 * taper;
+            const edgeAlpha = clamp((halfWidth - cross) / 0.02 + 0.5, 0, 1);
+            if (edgeAlpha > a) a = edgeAlpha;
+            vein = Math.max(vein, Math.exp(-Math.pow(cross / 0.018, 2))
+              * clamp(proj / needle.len, 0, 1));
+            height = Math.max(height, 0.07 * Math.exp(-Math.pow(cross / (halfWidth * 1.4), 2))
+              * Math.pow(clamp(proj / needle.len, 0, 1), 0.5));
+          }
+          alpha[i] = a;
+          veins[i] = vein;
+          relief[i] = height + noise.fbm2(x * 5 + 3, y * 6, 2) * 0.004;
+          tone[i] = 1 + noise.fbm2(x * 4 + 9, y * 5, 2) * 0.13;
+        }
+      }
+    } else {
+      // Palmate Japanese maple: seven pointed lobes and a short base lobe.
+      const cy = 0.2;
+      const angles = [0, -0.78, 0.78, -1.55, 1.55, -2.28, 2.28, Math.PI];
+      const lengths = [0.92, 0.86, 0.86, 0.72, 0.72, 0.46, 0.46, 0.58];
+      const lobes = angles.map((a, k) => ({
+        ang: a + (k < 7 ? noise.noise1(k * 5.3 + 2) * 0.06 : 0),
+        len: lengths[k] * (0.92 + (noise.noise1(k * 4.1 + 7) + 1) * 0.07),
+        width: k === 7 ? 0.32 : (k < 3 ? 0.5 : 0.44)
+      }));
+      const boundaryAt = (theta) => {
+        let r = 0.12;
+        for (const lobe of lobes) {
+          let d = theta - lobe.ang;
+          while (d > Math.PI) d -= Math.PI * 2;
+          while (d < -Math.PI) d += Math.PI * 2;
+          const ad = Math.abs(d);
+          if (ad >= lobe.width) continue;
+          const rl = lobe.len * Math.pow(1 - ad / lobe.width, 0.55);
+          if (rl > r) r = rl;
+        }
+        return r * (1 + 0.03 * Math.sin(theta * 26 + variant * 1.7));
+      };
+      for (let py = 0; py < h; py++) {
+        const y = ((py + 0.5) / h - 0.5) * 2.4;
+        const ly = y - cy;
+        for (let px = 0; px < w; px++) {
+          const i = py * w + px;
+          const x = ((px + 0.5) / w - 0.5) * 1.6;
+          const rr = Math.hypot(x, ly);
+          if (rr > 1.1) continue;
+          const theta = Math.atan2(x, -ly);
+          const edge = boundaryAt(theta);
+          alpha[i] = clamp((edge - rr) / 0.03 + 0.5, 0, 1);
+          let vein = 0;
+          for (const lobe of lobes) {
+            const tx = Math.sin(lobe.ang) * lobe.len;
+            const ty = -Math.cos(lobe.ang) * lobe.len;
+            const lenSq = tx * tx + ty * ty;
+            const proj = clamp((x * tx + ly * ty) / lenSq, 0, 1);
+            const dist = Math.hypot(x - tx * proj, ly - ty * proj);
+            vein = Math.max(vein, Math.exp(-Math.pow(dist / 0.024, 2))
+              * Math.pow(proj, 0.45));
+          }
+          veins[i] = vein;
+          const across = clamp(rr / Math.max(edge, 0.12), 0, 1);
+          const grain = noise.fbm2(x * 12 + 4, y * 14, 3);
+          const mottle = noise.fbm2(x * 4 + 6, y * 5, 2);
+          relief[i] = 0.1 * Math.pow(1 - across * across, 0.6) + 0.03 * vein + grain * 0.003;
+          tone[i] = 1 + mottle * 0.14 + grain * 0.035 - Math.pow(across, 5) * 0.12;
+        }
       }
     }
 
@@ -514,20 +641,20 @@
         normals[i * 3 + 2] = inv;
       }
     }
-    const surface = { alpha, tone, veins, normals };
-    leafSurfaces[variant] = surface;
+    const surface = { alpha, tone, veins, normals, shape };
+    leafSurfaces.set(surfaceKey, surface);
     return surface;
   }
 
-  function getLeafSprite(color, variant, lightStep) {
-    const key = `${color}:${variant}:${lightStep}`;
+  function getLeafSprite(color, shape, variant, lightStep) {
+    const key = `${shape}:${color}:${variant}:${lightStep}`;
     if (leafSprites.has(key)) {
       const sprite = leafSprites.get(key);
       leafSprites.delete(key);
       leafSprites.set(key, sprite);
       return sprite;
     }
-    const surface = getLeafSurface(variant);
+    const surface = getLeafSurface(shape, variant);
     const light = leafLight;
     const angle = lightStep / LEAF_LIGHT_STEPS * Math.PI * 2;
     const planar = Math.hypot(light.dirX, light.dirY);
@@ -570,11 +697,11 @@
       data[i * 4 + 3] = Math.round(surface.alpha[i] * 255);
     }
     ctx.putImageData(image, 0, 0);
-    // A short petiole connects the blade to its attachment point.
+    // A short petiole or needle sheath connects the blade to its attachment point.
     ctx.strokeStyle = engine.mixColor(color, light.shadowColor, 0.4);
-    ctx.lineWidth = 0.85;
+    ctx.lineWidth = shape === 'pine' ? 1.15 : 0.85;
     ctx.beginPath();
-    ctx.moveTo(32, 79);
+    ctx.moveTo(32, shape === 'maple' ? 76 : 79);
     ctx.quadraticCurveTo(32, 84, 34, 88);
     ctx.stroke();
     // Bound texture memory even after many mixed-palette showers.
@@ -709,10 +836,17 @@
       });
     }
 
-    // Generate automatic fine secondary twigs near the upper half of the stroke
+    // Generate automatic fine secondary twigs near the upper half of the stroke.
+    // Pines carry tighter, upright tufts; Japanese maples spread finer twigs.
     const subTwigs = [];
     if (baseRadius > 4) {
-      const twigCount = Math.floor(totalLen * 0.22);
+      const species = settings.species;
+      const twigDensity = species === 'pine' ? 0.34 : species === 'japanese' ? 0.3 : 0.22;
+      const twigSpreadMin = species === 'pine' ? 0.32 : species === 'japanese' ? 0.55 : 0.45;
+      const twigSpreadMax = species === 'pine' ? 0.75 : species === 'japanese' ? 1.05 : 1.0;
+      const twigLengthBase = species === 'pine' ? 18 : species === 'japanese' ? 16 : 14;
+      const twigLengthSpan = species === 'pine' ? 26 : species === 'japanese' ? 28 : 24;
+      const twigCount = Math.floor(totalLen * twigDensity);
       for (let k = 0; k < twigCount; k++) {
         const idx = Math.floor((0.45 + rng() * 0.52) * totalLen);
         const parent = nodes[idx];
@@ -721,8 +855,8 @@
         const prev = nodes[Math.max(0, idx - 1)];
         const baseAng = Math.atan2(parent.y - prev.y, parent.x - prev.x);
         const side = rng() < 0.5 ? -1 : 1;
-        const twigAng = baseAng + side * (0.45 + rng() * 0.55);
-        const twigLen = (14 + rng() * 24) * scale;
+        const twigAng = baseAng + side * (twigSpreadMin + rng() * (twigSpreadMax - twigSpreadMin));
+        const twigLen = (twigLengthBase + rng() * twigLengthSpan) * scale;
 
         const twigPts = [];
         const steps = 4;
@@ -1495,7 +1629,8 @@
 
   // Leaf Shower & Lush Foliage Clusters
   function spawnLeafShower() {
-    const palette = LEAF_PALETTES[settings.foliage];
+    const palette = currentLeafPalette();
+    const shape = currentLeafShape();
 
     // Determine horizontal spawn range around existing twigs (or full screen if none)
     let minX = width * 0.1;
@@ -1518,29 +1653,37 @@
         y: -20 - Math.random() * 260,
         vx: (Math.random() - 0.5) * 1.4,
         vy: 1.5 + Math.random() * 2.2,
-        size: 5 + Math.random() * 5,
+        size: randomLeafSize(),
         angle: Math.random() * Math.PI * 2,
         spin: (Math.random() - 0.5) * 0.08,
         swayOffset: Math.random() * Math.PI * 2,
         color: palette[Math.floor(Math.random() * palette.length)],
-        variant: Math.floor(Math.random() * 4),
+        variant: randomLeafVariant(),
         palette: palette,
+        shape,
+        evergreen: shape === 'pine',
         catchChance: 0.45 + Math.random() * 0.45
       });
     }
   }
 
-  function createFoliageCluster(x, y, palette) {
+  function createFoliageCluster(x, y, palette, shape = currentLeafShape()) {
     // Generate a painterly multi-leaf cluster so trees look lush & full
     const leaves = [];
-    const clusterCount = 7 + Math.floor(Math.random() * 7);
-    const spread = 14 + Math.random() * 14;
+    const countBase = shape === 'pine' ? 10 : shape === 'maple' ? 6 : 7;
+    const countSpan = shape === 'pine' ? 7 : shape === 'maple' ? 5 : 7;
+    const spreadBase = shape === 'pine' ? 18 : shape === 'maple' ? 12 : 14;
+    const spreadSpan = shape === 'pine' ? 12 : shape === 'maple' ? 10 : 14;
+    const sizeBase = shape === 'pine' ? 7 : shape === 'maple' ? 6 : 5.5;
+    const sizeSpan = shape === 'pine' ? 6 : shape === 'maple' ? 6 : 5.5;
+    const clusterCount = countBase + Math.floor(Math.random() * countSpan);
+    const spread = spreadBase + Math.random() * spreadSpan;
 
     for (let i = 0; i < clusterCount; i++) {
       const ang = Math.random() * Math.PI * 2;
       const dist = Math.sqrt(Math.random()) * spread;
       const lx = Math.cos(ang) * dist;
-      const ly = Math.sin(ang) * dist * 0.78; // slightly flatter canopy shape
+      const ly = Math.sin(ang) * dist * (shape === 'pine' ? 0.86 : 0.78);
 
       // Darker leaves underneath/center, brighter on top/outer edge
       let colorIdx = Math.floor(Math.random() * palette.length);
@@ -1553,10 +1696,12 @@
       leaves.push({
         dx: lx,
         dy: ly,
-        size: 5.5 + Math.random() * 5.5,
+        size: sizeBase + Math.random() * sizeSpan,
         rot: Math.random() * Math.PI * 2,
         color: palette[colorIdx],
-        variant: Math.floor(Math.random() * 4),
+        variant: randomLeafVariant(),
+        shape,
+        evergreen: shape === 'pine',
         tilt: 0.65 + Math.random() * 0.35
       });
     }
@@ -1571,12 +1716,12 @@
     staticLeavesDirty = true;
   }
 
-  function drawLeaf(ctx, x, y, size, angle, color, variant, tilt = 1) {
+  function drawLeaf(ctx, x, y, size, angle, color, variant, tilt = 1, shape = currentLeafShape()) {
     // Rotate the sun into blade space; quantised directions share baked sprites.
     const lightAngle = Math.atan2(-leafLight.dirY, -leafLight.dirX) - angle;
     const step = ((Math.round(lightAngle / (Math.PI * 2) * LEAF_LIGHT_STEPS)
       % LEAF_LIGHT_STEPS) + LEAF_LIGHT_STEPS) % LEAF_LIGHT_STEPS;
-    const sprite = getLeafSprite(color, variant, step);
+    const sprite = getLeafSprite(color, shape, variant, step);
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
@@ -1617,11 +1762,11 @@
       const swayY = Math.sin(windPhase * 1.1 + cluster.phase) * Math.abs(force) * 0.15 * cluster.stiffness;
       for (const leaf of cluster.leaves) {
         drawLeaf(target, cluster.x + leaf.dx + swayX, cluster.y + leaf.dy + swayY,
-          leaf.size, leaf.rot + swayX * 0.04, leaf.color, leaf.variant, leaf.tilt);
+          leaf.size, leaf.rot + swayX * 0.04, leaf.color, leaf.variant, leaf.tilt, leaf.shape);
       }
     }
     for (const leaf of settledLeaves) {
-      drawLeaf(target, leaf.x, leaf.y, leaf.size, leaf.angle, leaf.color, leaf.variant, 0.8);
+      drawLeaf(target, leaf.x, leaf.y, leaf.size, leaf.angle, leaf.color, leaf.variant, 0.8, leaf.shape);
     }
   }
 
@@ -1630,13 +1775,36 @@
     lastLeafTime = time;
     if (!width || !height) return;
     const wasWindy = windForce !== 0;
-    windForce *= Math.exp(-2.5 * delta);
+    const shedding = attachedClusters.some((cluster) => cluster.leaves.some((leaf) => leaf.shedDelay != null));
+    windForce *= Math.exp(-(shedding ? 0.3 : 2.5) * delta);
     if (Math.abs(windForce) < 0.02) windForce = 0;
     if (!fallingLeaves.length && !windForce && !wasWindy && !leavesDirty && !staticLeavesDirty) return;
     if (!leafLight) leafLight = currentLight();
     const step = delta * 60;
     windPhase += delta * 1.5;
     const currentWind = windForce;
+    const coldSeason = ['autumn', 'winter'].includes(engine.getSkyState().season);
+
+    if (shedding) {
+      for (const cluster of attachedClusters) {
+        for (let i = cluster.leaves.length - 1; i >= 0; i--) {
+          const leaf = cluster.leaves[i];
+          if (leaf.shedDelay == null) continue;
+          leaf.shedDelay -= delta;
+          if (leaf.shedDelay > 0) continue;
+          fallingLeaves.push({
+            x: cluster.x + leaf.dx, y: cluster.y + leaf.dy,
+            size: leaf.size, angle: leaf.rot, color: leaf.color, variant: leaf.variant,
+            shape: leaf.shape, evergreen: false, catchChance: 0,
+            vx: Math.sign(currentWind) * (0.5 + Math.random()), vy: 1.2 + Math.random() * 1.8,
+            spin: (Math.random() - 0.5) * 0.14, swayOffset: Math.random() * Math.PI * 2
+          });
+          cluster.leaves.splice(i, 1);
+          staticLeavesDirty = true;
+        }
+      }
+      attachedClusters = attachedClusters.filter((cluster) => cluster.leaves.length);
+    }
 
     // Only airborne leaves participate in physics and collision detection.
     for (let i = fallingLeaves.length - 1; i >= 0; i--) {
@@ -1651,12 +1819,13 @@
       }
 
       // Check attachment to upper twigs
-      const hitNode = leaf.catchChance > 0 ? checkTwigCollision(leaf.x, leaf.y) : null;
+      const hitNode = leaf.catchChance > 0 && (!coldSeason || leaf.evergreen)
+        ? checkTwigCollision(leaf.x, leaf.y) : null;
       if (hitNode && Math.random() < leaf.catchChance * 0.22) {
         createFoliageCluster(
           hitNode.x + (Math.random() - 0.5) * 10,
           hitNode.y + (Math.random() - 0.5) * 10,
-          leaf.palette
+          leaf.palette, leaf.shape
         );
         fallingLeaves.splice(i, 1);
         continue;
@@ -1684,7 +1853,7 @@
     }
     for (const leaf of fallingLeaves) {
       const tilt = 0.55 + 0.45 * Math.abs(Math.cos(leaf.swayOffset * 0.7));
-      drawLeaf(leafCtx, leaf.x, leaf.y, leaf.size, leaf.angle, leaf.color, leaf.variant, tilt);
+      drawLeaf(leafCtx, leaf.x, leaf.y, leaf.size, leaf.angle, leaf.color, leaf.variant, tilt, leaf.shape);
     }
     engine.notifyLayer?.('leaf');
     leavesDirty = false;
@@ -1716,7 +1885,7 @@
     staticLeavesDirty = true;
     // Shake a few leaves loose into the breeze
     if (attachedClusters.length > 0) {
-      const palette = LEAF_PALETTES[settings.foliage];
+      const palette = currentLeafPalette();
       for (let i = 0; i < 18; i++) {
         const c = attachedClusters[Math.floor(Math.random() * attachedClusters.length)];
         fallingLeaves.push({
@@ -1724,13 +1893,15 @@
           y: c.y + (Math.random() - 0.5) * 20,
           vx: windForce * 0.8,
           vy: 1.2 + Math.random() * 1.5,
-          size: 5 + Math.random() * 4,
+          size: randomLeafSize(),
           angle: Math.random() * Math.PI * 2,
           spin: (Math.random() - 0.5) * 0.12,
           swayOffset: Math.random() * 6,
           color: palette[Math.floor(Math.random() * palette.length)],
-          variant: Math.floor(Math.random() * 4),
+          variant: randomLeafVariant(),
           palette: palette,
+          shape: c.leaves[0]?.shape || currentLeafShape(),
+          evergreen: c.leaves[0]?.evergreen || false,
           catchChance: 0.1
         });
       }
@@ -1758,27 +1929,55 @@
 
   function paintStarterTree() {
     const cx = width * 0.5;
+    const species = settings.species;
+    const trunkHeight = species === 'pine' ? 0.52 : species === 'japanese' ? 0.34 : 0.42;
+    const trunkSway = species === 'pine' ? 8 : species === 'japanese' ? 20 : 14;
     const trunkPts = [];
     for (let i = 0; i <= 20; i++) {
       const t = i / 20;
       trunkPts.push({
-        x: cx + Math.sin(t * 2.5) * 14,
-        y: groundY + 4 - t * (height * 0.42)
+        x: cx + Math.sin(t * 2.5) * trunkSway,
+        y: groundY + 4 - t * (height * trunkHeight)
       });
     }
     branches.push(morphStrokeToBranch(trunkPts));
 
-    const limbConfigs = [
-      { startT: 0.55, dx: -130, dy: -120 },
-      { startT: 0.65, dx: 140, dy: -115 },
-      { startT: 0.82, dx: -95, dy: -135 },
-      { startT: 0.88, dx: 85, dy: -140 },
-      { startT: 0.95, dx: -15, dy: -125 }
-    ];
+    let limbConfigs;
+    if (species === 'pine') {
+      limbConfigs = [
+        { startT: 0.34, dx: -115, dy: -38 },
+        { startT: 0.37, dx: 110, dy: -44 },
+        { startT: 0.51, dx: -140, dy: -52 },
+        { startT: 0.54, dx: 135, dy: -48 },
+        { startT: 0.68, dx: -102, dy: -70 },
+        { startT: 0.71, dx: 98, dy: -76 },
+        { startT: 0.84, dx: -62, dy: -80 },
+        { startT: 0.87, dx: 58, dy: -86 },
+        { startT: 0.95, dx: -10, dy: -82 }
+      ];
+    } else if (species === 'japanese') {
+      limbConfigs = [
+        { startT: 0.3, dx: -165, dy: -78 },
+        { startT: 0.34, dx: 170, dy: -68 },
+        { startT: 0.52, dx: -142, dy: -116 },
+        { startT: 0.56, dx: 148, dy: -110 },
+        { startT: 0.74, dx: -98, dy: -138 },
+        { startT: 0.8, dx: 94, dy: -144 },
+        { startT: 0.93, dx: -20, dy: -122 }
+      ];
+    } else {
+      limbConfigs = [
+        { startT: 0.55, dx: -130, dy: -120 },
+        { startT: 0.65, dx: 140, dy: -115 },
+        { startT: 0.82, dx: -95, dy: -135 },
+        { startT: 0.88, dx: 85, dy: -140 },
+        { startT: 0.95, dx: -15, dy: -125 }
+      ];
+    }
 
     for (const cfg of limbConfigs) {
-      const sx = cx + Math.sin(cfg.startT * 2.5) * 14;
-      const sy = groundY + 4 - cfg.startT * (height * 0.42);
+      const sx = cx + Math.sin(cfg.startT * 2.5) * trunkSway;
+      const sy = groundY + 4 - cfg.startT * (height * trunkHeight);
       const pts = [];
       for (let i = 0; i <= 12; i++) {
         const t = i / 12;
@@ -1793,7 +1992,21 @@
   }
 
   // Re-light wood and invalidate baked leaf lighting when sky conditions change.
+  let previousSeason = engine.getSkyState().season;
   engine.on?.('skychange', () => {
+    const season = engine.getSkyState().season;
+    if (season !== previousSeason && (season === 'autumn' || season === 'winter')) {
+      windForce = (Math.random() < 0.5 ? -1 : 1) * (season === 'winter' ? 16 : 12);
+      for (const cluster of attachedClusters) {
+        for (const leaf of cluster.leaves) {
+          if (!leaf.evergreen) leaf.shedDelay = Math.random() * 2.5;
+        }
+      }
+      for (const leaf of fallingLeaves) if (!leaf.evergreen) leaf.catchChance = 0;
+      engine.emit('windgust', { force: windForce, seasonal: true });
+      leavesDirty = true;
+    }
+    previousSeason = season;
     leafLight = null;
     leafSprites.clear();
     staticLeavesDirty = true;
@@ -1802,6 +2015,19 @@
 
   engine.registerTool('tree', {
     label: 'Tree',
+    getFoliageState() {
+      const attached = attachedClusters.flatMap((cluster) => cluster.leaves);
+      return {
+        attached: attached.length, evergreen: attached.filter((leaf) => leaf.evergreen).length,
+        shedding: attached.filter((leaf) => leaf.shedDelay != null).length,
+        falling: fallingLeaves.length, settled: settledLeaves.length, windForce
+      };
+    },
+    getBranchAnchors() {
+      const stride = Math.max(1, Math.ceil(twigNodes.length / 200));
+      return twigNodes.filter((node, index) => index % stride === 0)
+        .map((node, index) => ({ x: node.x, y: node.y, id: index }));
+    },
     hint: 'Drag upward from the ground to paint trunks & limbs',
 
     onResize() {
@@ -1832,6 +2058,7 @@
 
     setSettings(patch) {
       const previousRoughness = settings.roughness;
+      const previousShape = currentLeafShape();
       Object.assign(settings, patch);
       settings.roughness = Number.isFinite(settings.roughness)
         ? clamp(settings.roughness, 0, 2) : previousRoughness;
@@ -1839,6 +2066,10 @@
         leafSprites.clear();
         staticLeavesDirty = true;
         redrawAllWood();
+      }
+      if (currentLeafShape() !== previousShape) {
+        staticLeavesDirty = true;
+        leavesDirty = true;
       }
     },
 

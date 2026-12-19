@@ -96,6 +96,7 @@
       <canvas id="leafCanvas"></canvas>
       <canvas id="folliageCanvas"></canvas>
       <canvas id="rockCanvas"></canvas>
+      <canvas id="snowCanvas"></canvas>
       <canvas id="viewCanvas" aria-label="Landscape drawing canvas. Scroll or pinch to zoom. Hold Command or Control and drag to pan."></canvas>
       <div id="hint">Select a brush on the left to begin</div>
     </main>
@@ -109,6 +110,21 @@
       </header>
 
       <div class="panel-body">
+        <section class="panel-section">
+          <h3 class="section-title">Species</h3>
+
+          <div class="control">
+            <div class="control-head">
+              <label for="treeSpecies">Tree Type</label>
+            </div>
+            <select id="treeSpecies">
+              <option value="broadleaf">Classic Broadleaf</option>
+              <option value="pine">Pine</option>
+              <option value="japanese">Japanese Maple</option>
+            </select>
+          </div>
+        </section>
+
         <section class="panel-section">
           <h3 class="section-title">Shape</h3>
 
@@ -165,6 +181,8 @@
               <option value="autumn">Autumn Harvest</option>
               <option value="sakura">Cherry Blossom</option>
               <option value="meadow">Mixed Meadow</option>
+              <option value="pine">Evergreen Needles</option>
+              <option value="maple">Japanese Maple</option>
             </select>
           </div>
         </section>
@@ -249,11 +267,17 @@
         <section class="panel-section">
           <h3 class="section-title">Moss &amp; color</h3>
           <div class="control">
+            <div class="control-head"><label for="grassColor">Blade Colour</label><input id="grassColor" data-folliage-color="color" type="color" value="#5c9f3a"></div>
+          </div>
+          <div class="control">
+            <div class="control-head"><label for="grassAccentColor">Accent Colour</label><input id="grassAccentColor" data-folliage-color="accentColor" type="color" value="#c9d653"></div>
+          </div>
+          <div class="control">
             <div class="control-head"><label for="grassMossMix">Moss Mix</label><span class="value" id="grassMossMixValue">55%</span></div>
             <input type="range" id="grassMossMix" data-folliage="mossMix" min="0" max="1" step="0.05" value="0.55" title="Moss coverage in ground strokes; filling an area increases the mix">
           </div>
           <div class="control">
-            <div class="control-head"><label for="grassVariation">Green Variation</label><span class="value" id="grassVariationValue">60%</span></div>
+            <div class="control-head"><label for="grassVariation">Colour Variation</label><span class="value" id="grassVariationValue">60%</span></div>
             <input type="range" id="grassVariation" data-folliage="variation" min="0" max="1" step="0.05" value="0.6">
           </div>
           <div class="control">
@@ -279,7 +303,7 @@
             <button id="wildflowerShowerBtn" class="action-btn primary wide">Wildflower Shower</button>
             <button id="clearFlowersBtn" class="action-btn wide">Clear Flowers</button>
           </div>
-          <p class="pipeline-note">Paint grass first, then shower it with poppies, daisies, buttercups, cosmos &amp; cornflowers. Heads settle only on suitable grass tips, away from trees.</p>
+          <p class="pipeline-note">Paint grass first, then shower it with poppies, daisies, buttercups, cosmos &amp; cornflowers. Heads settle only on suitable grass tips, away from trees. Wildflowers attract butterflies in spring and summer.</p>
         </section>
         <section class="panel-section">
           <h3 class="section-title">Actions</h3>
@@ -344,7 +368,7 @@
             <button id="undoCloudBtn" class="action-btn">Undo Stroke</button>
             <button id="clearCloudsBtn" class="action-btn">Clear Clouds</button>
           </div>
-          <p class="pipeline-note">Paint across the sky. Overlapping strokes build thicker clouds with darker undersides. Patches shrink and flatten toward the horizon. Bump and shadow controls relight all clouds; other settings apply to new strokes.</p>
+          <p class="pipeline-note">Paint across the sky. Overlapping strokes build thicker clouds with darker undersides. Heavy, dark cloud cover brings rain &mdash; or snow in winter. In summer, roughly 80% dark cloud coverage brings lightning; occasional tree strikes spark brief fires that rain extinguishes. Patches shrink and flatten toward the horizon. Bump and shadow controls relight all clouds; other settings apply to new strokes.</p>
         </section>
       </div>
     </aside>
@@ -353,11 +377,22 @@
       <header class="panel-head">
         <span class="eyebrow">Environment</span>
         <h2>Sky</h2>
-        <p class="panel-sub">Time of day &amp; atmosphere</p>
+        <p class="panel-sub">Season, time of day &amp; atmosphere</p>
         <button id="closeSkyPanel" class="panel-close" aria-label="Close sky controls">&times;</button>
       </header>
 
       <div class="panel-body">
+        <section class="panel-section">
+          <h3 class="section-title">Season</h3>
+          <div class="preset-row" id="seasonPresets">
+            <button type="button" class="chip" data-season="spring">Spring</button>
+            <button type="button" class="chip" data-season="summer">Summer</button>
+            <button type="button" class="chip" data-season="autumn">Autumn</button>
+            <button type="button" class="chip" data-season="winter">Winter</button>
+          </div>
+          <p class="pipeline-note">Each season grades the sky, haze, sunlight and soil. Winter turns heavy cloud cover into snow.</p>
+        </section>
+
         <section class="panel-section">
           <h3 class="section-title">Time of Day</h3>
 
@@ -461,6 +496,8 @@
 <script src="js/sky.js"></script>
 <script src="js/cloud.js"></script>
 <script src="js/landscape.js"></script>
+<script src="js/weather.js"></script>
+<script src="js/wildlife.js"></script>
 <script src="js/camera.js"></script>
 <script src="js/ui.js"></script>
 </body>

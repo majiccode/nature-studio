@@ -45,6 +45,8 @@ in vec2 vUv;
 out vec4 outColor;
 
 uniform vec2 uRes;
+uniform vec2 uOutRes;
+uniform vec3 uView;
 uniform float uGroundFrac;
 uniform vec3 uSky[4];
 uniform vec3 uGround[3];
@@ -64,6 +66,7 @@ uniform sampler2D uWater;
 uniform sampler2D uRock;
 uniform sampler2D uLeaf;
 uniform sampler2D uFolliage;
+uniform sampler2D uSnow;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -89,7 +92,11 @@ vec3 starField(vec2 px, float amt) {
 
 void main() {
   vec2 screenUv = vec2(vUv.x, 1.0 - vUv.y);
-  vec2 px = screenUv * uRes;
+  // Render only the visible part of the world at display resolution.
+  vec2 screenPx = screenUv * uOutRes;
+  vec2 worldPx = (screenPx - uView.xy) / max(uView.z, 0.00001);
+  vec2 worldUv = worldPx / uRes;
+  vec2 px = worldPx;
   float horizon = uGroundFrac * uRes.y;
 
   vec2 sunPos = vec2(uSun.x * uRes.x, uSun.y * horizon);
@@ -135,20 +142,22 @@ void main() {
   }
 
   // Composite the 8-bit brush layers in linear light
-  vec4 cloud = texture(uCloud, screenUv);
+  vec4 cloud = texture(uCloud, worldUv);
   color = mix(color, toLinear(cloud.rgb), cloud.a);
-  vec4 hill = texture(uHill, screenUv);
+  vec4 hill = texture(uHill, worldUv);
   color = mix(color, toLinear(hill.rgb), hill.a);
-  vec4 water = texture(uWater, screenUv);
+  vec4 water = texture(uWater, worldUv);
   color = mix(color, toLinear(water.rgb), water.a);
-  vec4 wood = texture(uWood, screenUv);
+  vec4 wood = texture(uWood, worldUv);
   color = mix(color, toLinear(wood.rgb), wood.a);
-  vec4 leaf = texture(uLeaf, screenUv);
+  vec4 leaf = texture(uLeaf, worldUv);
   color = mix(color, toLinear(leaf.rgb), leaf.a);
-  vec4 folliage = texture(uFolliage, screenUv);
+  vec4 folliage = texture(uFolliage, worldUv);
   color = mix(color, toLinear(folliage.rgb), folliage.a);
-  vec4 rock = texture(uRock, screenUv);
+  vec4 rock = texture(uRock, worldUv);
   color = mix(color, toLinear(rock.rgb), rock.a);
+  vec4 snow = texture(uSnow, worldUv);
+  color = mix(color, toLinear(snow.rgb), snow.a);
 
   outColor = vec4(max(color, 0.0), 1.0);
 }`;
@@ -382,6 +391,8 @@ void main() {
 
     const sceneU = uniforms(sceneProg, [
       'uRes',
+      'uOutRes',
+      'uView',
       'uGroundFrac',
       'uSky[0]',
       'uGround[0]',
@@ -400,7 +411,8 @@ void main() {
       'uWater',
       'uRock',
       'uLeaf',
-      'uFolliage'
+      'uFolliage',
+      'uSnow'
     ]);
     const brightU = uniforms(brightProg, ['uScene', 'uTexel', 'uThreshold']);
     const blurU = uniforms(blurProg, ['uTex', 'uDir']);
@@ -412,8 +424,9 @@ void main() {
     ]);
     const effectU = uniforms(effectProg, ['uTex', 'uRes', 'uType', 'uParam', 'uSeed']);
 
-    // Source layer textures (updated from the 2D canvases)
-    const layerTex = { cloud: null, hill: null, water: null, wood: null, leaf: null, folliage: null, rock: null };
+    // Source layer textures (updated from the 2D canvases). A dirty entry is
+    // true for a full upload, false when clean, or a rect for a partial upload.
+    const layerTex = { cloud: null, hill: null, water: null, wood: null, leaf: null, folliage: null, rock: null, snow: null };
     const layerDirty = Object.fromEntries(Object.keys(layerTex).map((key) => [key, true]));
 
     // Ordered post-effect stack (controlled by the Camera tool)
@@ -427,7 +440,12 @@ void main() {
 
     let width = 0;
     let height = 0;
+    let outWidth = 0;
+    let outHeight = 0;
+    let texWidth = 0;
+    let texHeight = 0;
     let groundFrac = 0.86;
+    const viewXform = { x: 0, y: 0, zoom: 1 };
 
     // Render targets
     let targets = null;
@@ -495,34 +513,49 @@ void main() {
       }
     }
 
-    function resize(w, h, groundYValue) {
-      width = Math.max(1, w | 0);
-      height = Math.max(1, h | 0);
+    function resize(outW, outH, worldW, worldH, groundYValue) {
+      outWidth = Math.max(1, outW | 0);
+      outHeight = Math.max(1, outH | 0);
+      width = Math.max(1, worldW | 0);
+      height = Math.max(1, worldH | 0);
       if (groundYValue != null) groundFrac = groundYValue / height;
 
-      canvas.width = width;
-      canvas.height = height;
+      const outChanged = canvas.width !== outWidth || canvas.height !== outHeight;
+      canvas.width = outWidth;
+      canvas.height = outHeight;
 
-      destroyTargets();
-      destroyLayerTextures();
-
-      const bw = Math.max(1, Math.floor(width / 4));
-      const bh = Math.max(1, Math.floor(height / 4));
-      targets = {
-        bw,
-        bh,
-        scene: makeTarget(width, height),
-        bloomA: makeTarget(bw, bh),
-        bloomB: makeTarget(bw, bh),
-        postA: makeTarget(width, height),
-        postB: makeTarget(width, height)
-      };
-
-      // Allocate the brush textures once; uploads use texSubImage2D
-      for (const key of Object.keys(layerTex)) {
-        layerTex[key] = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
-        layerDirty[key] = true;
+      // Render targets match the visible viewport, not the full world bitmap.
+      if (outChanged || !targets) {
+        destroyTargets();
+        const bw = Math.max(1, Math.floor(outWidth / 4));
+        const bh = Math.max(1, Math.floor(outHeight / 4));
+        targets = {
+          bw,
+          bh,
+          scene: makeTarget(outWidth, outHeight),
+          bloomA: makeTarget(bw, bh),
+          bloomB: makeTarget(bw, bh),
+          postA: makeTarget(outWidth, outHeight),
+          postB: makeTarget(outWidth, outHeight)
+        };
       }
+
+      // Allocate the brush textures once per world size; uploads use texSubImage2D
+      if (texWidth !== width || texHeight !== height) {
+        destroyLayerTextures();
+        texWidth = width;
+        texHeight = height;
+        for (const key of Object.keys(layerTex)) {
+          layerTex[key] = makeTexture(width, height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE);
+          layerDirty[key] = true;
+        }
+      }
+    }
+
+    function setView(x, y, zoom) {
+      viewXform.x = x;
+      viewXform.y = y;
+      viewXform.zoom = zoom;
     }
 
     function setSky(s, state) {
@@ -546,20 +579,50 @@ void main() {
       };
     }
 
-    function uploadLayer(name, source) {
+    function uploadLayer(name, source, dirty) {
       if (!source || !layerTex[name]) return;
       gl.bindTexture(gl.TEXTURE_2D, layerTex[name]);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.texSubImage2D(
-        gl.TEXTURE_2D,
-        0,
-        0,
-        0,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        source
-      );
+      if (dirty === true) {
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+        gl.texSubImage2D(
+          gl.TEXTURE_2D,
+          0,
+          0,
+          0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          source
+        );
+      } else {
+        const maxW = Math.min(width, source.width || width);
+        const maxH = Math.min(height, source.height || height);
+        const x0 = Math.max(0, Math.floor(dirty.x0));
+        const y0 = Math.max(0, Math.floor(dirty.y0));
+        const x1 = Math.min(maxW, Math.ceil(dirty.x1));
+        const y1 = Math.min(maxH, Math.ceil(dirty.y1));
+        const w = x1 - x0;
+        const h = y1 - y0;
+        if (w > 0 && h > 0) {
+          gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x0);
+          gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y0);
+          gl.texSubImage2D(
+            gl.TEXTURE_2D,
+            0,
+            x0,
+            y0,
+            w,
+            h,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            source
+          );
+          gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+          gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+        }
+      }
       layerDirty[name] = false;
     }
 
@@ -573,7 +636,7 @@ void main() {
       if (!targets) return;
 
       for (const key of Object.keys(layerTex)) {
-        if (layerDirty[key] && sources[key]) uploadLayer(key, sources[key]);
+        if (layerDirty[key] && sources[key]) uploadLayer(key, sources[key], layerDirty[key]);
       }
 
       gl.disable(gl.DEPTH_TEST);
@@ -582,7 +645,7 @@ void main() {
 
       // --- 1. Scene pass into HDR float buffer ---
       gl.bindFramebuffer(gl.FRAMEBUFFER, targets.scene.fbo);
-      gl.viewport(0, 0, width, height);
+      gl.viewport(0, 0, outWidth, outHeight);
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
 
@@ -623,8 +686,13 @@ void main() {
       gl.activeTexture(gl.TEXTURE6);
       gl.bindTexture(gl.TEXTURE_2D, layerTex.rock);
       gl.uniform1i(sceneU.uRock, 6);
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, layerTex.snow);
+      gl.uniform1i(sceneU.uSnow, 7);
 
       gl.uniform2f(sceneU.uRes, width, height);
+      gl.uniform2f(sceneU.uOutRes, outWidth, outHeight);
+      gl.uniform3f(sceneU.uView, viewXform.x, viewXform.y, viewXform.zoom);
       gl.uniform1f(sceneU.uGroundFrac, groundFrac);
       gl.uniform3fv(sceneU['uSky[0]'], new Float32Array(sd.sky.flat()));
       gl.uniform3fv(sceneU['uGround[0]'], new Float32Array(sd.ground.flat()));
@@ -649,7 +717,7 @@ void main() {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, targets.scene.tex);
       gl.uniform1i(brightU.uScene, 0);
-      gl.uniform2f(brightU.uTexel, 1 / width, 1 / height);
+      gl.uniform2f(brightU.uTexel, 1 / outWidth, 1 / outHeight);
       gl.uniform1f(brightU.uThreshold, 1.05);
       drawQuad();
 
@@ -673,7 +741,7 @@ void main() {
       // --- 3. Base display pass: bloom + exposure + ACES + sRGB gamma ---
       const renderBase = (targetFbo) => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
-        gl.viewport(0, 0, width, height);
+        gl.viewport(0, 0, outWidth, outHeight);
         gl.useProgram(finalProg);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, targets.scene.tex);
@@ -689,12 +757,12 @@ void main() {
       // --- 4. Ordered post-effect chain ---
       const renderEffect = (srcTex, targetFbo, effect) => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
-        gl.viewport(0, 0, width, height);
+        gl.viewport(0, 0, outWidth, outHeight);
         gl.useProgram(effectProg);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, srcTex);
         gl.uniform1i(effectU.uTex, 0);
-        gl.uniform2f(effectU.uRes, width, height);
+        gl.uniform2f(effectU.uRes, outWidth, outHeight);
         gl.uniform1i(effectU.uType, EFFECT_TYPES[effect.id]);
         gl.uniform1f(effectU.uParam, effect.param);
         gl.uniform1f(effectU.uSeed, (performance.now() * 0.001) % 1000);
@@ -727,8 +795,27 @@ void main() {
       gl.flush();
     }
 
-    function markDirty(name) {
-      if (name in layerDirty) layerDirty[name] = true;
+    function markDirty(name, rect) {
+      if (!(name in layerDirty)) return;
+      if (!rect || rect.full) {
+        layerDirty[name] = true;
+        return;
+      }
+      const x0 = Math.max(0, Math.floor(rect.x));
+      const y0 = Math.max(0, Math.floor(rect.y));
+      const x1 = Math.min(width, Math.ceil(rect.x + rect.w));
+      const y1 = Math.min(height, Math.ceil(rect.y + rect.h));
+      if (x1 <= x0 || y1 <= y0) return;
+      const cur = layerDirty[name];
+      if (cur === true) return;
+      if (!cur) {
+        layerDirty[name] = { x0, y0, x1, y1 };
+      } else {
+        cur.x0 = Math.min(cur.x0, x0);
+        cur.y0 = Math.min(cur.y0, y0);
+        cur.x1 = Math.max(cur.x1, x1);
+        cur.y1 = Math.max(cur.y1, y1);
+      }
     }
 
     function setCamera(config) {
@@ -745,6 +832,7 @@ void main() {
 
     return {
       resize,
+      setView,
       setGroundY(value) { groundFrac = value / height; },
       setSky,
       setCamera,
@@ -755,6 +843,12 @@ void main() {
       },
       get height() {
         return height;
+      },
+      get outWidth() {
+        return outWidth;
+      },
+      get outHeight() {
+        return outHeight;
       }
     };
   }
