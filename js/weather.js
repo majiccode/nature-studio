@@ -123,7 +123,7 @@
     if (precip === 'rain') {
       fillParticles();
       for (const drop of drops) {
-        drop.x += drop.vx * delta;
+        drop.x += (drop.vx + engine.getWind().force * 35) * delta;
         drop.y += drop.vy * delta;
         if (drop.y > viewH + 40) {
           drop.y = rand(-90, -10);
@@ -135,7 +135,7 @@
       fillParticles();
       for (const flake of flakes) {
         flake.phase += delta * flake.spin;
-        flake.x += (Math.sin(flake.phase) * flake.sway + flake.drift) * delta;
+        flake.x += (Math.sin(flake.phase) * flake.sway + flake.drift + engine.getWind().force * 12) * delta;
         flake.y += flake.vy * delta;
         if (flake.y > viewH + 8) {
           flake.y = rand(-40, -8);
@@ -201,6 +201,7 @@
     lightning = { points, forks, age: 0, life: 0.46, tree: Boolean(tree) };
     buildCloudFlash(start);
     lightningStrikes++;
+    engine.emit('lightningstrike', { x: target.x, y: target.y, tree: Boolean(tree) });
     if (tree) { treeStrikes++; igniteTree(target); }
   }
 

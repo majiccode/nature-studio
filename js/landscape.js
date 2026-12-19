@@ -191,7 +191,18 @@
   }
 
   const rockCtx = engine.layers.rock.ctx;
+  const rockWaterMask = document.createElement('canvas');
+  rockWaterMask.width = 256; rockWaterMask.height = 128;
+  const rockWaterCtx = rockWaterMask.getContext('2d', { willReadFrequently: true });
+  let rockWaterPixels = null;
+  function rockInWater(x, y) {
+    if (!rockWaterPixels) return false;
+    const px = clamp(Math.floor(x / engine.width * 256), 0, 255);
+    const py = clamp(Math.floor(y / engine.height * 128), 0, 127);
+    return rockWaterPixels[(py * 256 + px) * 4 + 3] > 80;
+  }
   const rockCache = new Map();
+  let reflectionRocks = [];
   let rockCachePixels = 0;
   const MAX_ROCK_CACHE_ENTRIES = 160;
   const MAX_ROCK_CACHE_PIXELS = 8000000;
@@ -322,6 +333,25 @@
     }
     const sw = Math.max(8, Math.ceil(rx * 2)), sh = Math.max(8, Math.ceil(ry * 2));
     const sprite = rockSpriteFor(sw, sh, seed, opts, light, vertices);
+    if (rockInWater(x, y)) {
+      const submerged = 0.2;
+      const dryHeight = sh * (1 - submerged);
+      rockCtx.drawImage(sprite, 0, 0, sw, dryHeight, x - rx, y - ry * 2, rx * 2, ry * 2 * (1 - submerged));
+      rockCtx.save(); rockCtx.globalAlpha = 0.32;
+      rockCtx.drawImage(sprite, 0, dryHeight, sw, sh - dryHeight, x - rx, y - ry * 2 * submerged, rx * 2, ry * 2 * submerged);
+      rockCtx.globalAlpha = 0.5; rockCtx.strokeStyle = '#b6d0d6'; rockCtx.lineWidth = 1.2;
+      rockCtx.beginPath(); rockCtx.ellipse(x, y - ry * 2 * submerged, rx * 0.85, Math.max(2, ry * 0.045), 0, 0, Math.PI); rockCtx.stroke();
+      rockCtx.globalAlpha = 0.2;
+      rockCtx.beginPath(); rockCtx.ellipse(x, y + 3, rx * 1.12, ry * 0.14, 0, 0, Math.PI * 2); rockCtx.stroke();
+      rockCtx.lineWidth = 1;
+      for (let i = 1; i <= 3; i++) {
+        rockCtx.globalAlpha = 0.22 / i;
+        rockCtx.beginPath();
+        rockCtx.ellipse(x + i * 4, y + 3 + i * 4, rx * (1 + i * 0.17), ry * (0.12 + i * 0.035), 0, 0.15, Math.PI - 0.15);
+        rockCtx.stroke();
+      }
+      rockCtx.restore(); return;
+    }
     rockCtx.fillStyle = 'rgba(0,0,0,0.25)';
     rockCtx.beginPath(); rockCtx.ellipse(x, y + 2, rx * 1.12, ry * 0.23, 0, 0, Math.PI * 2); rockCtx.fill();
     rockCtx.drawImage(sprite, x - rx, y - ry * 2, rx * 2, ry * 2);
@@ -337,6 +367,7 @@
       });
     }
     const light = engine.getLighting();
+    reflectionRocks = rocks;
     rocks.sort((a, b) => a.pos.y - b.pos.y).forEach((rock) => drawRock(rock.pos, rock.opts, rock.seed, light));
     engine.notifyLayer('rock');
   }
@@ -345,6 +376,139 @@
   const mask = document.createElement('canvas'), reflection = document.createElement('canvas');
   const maskCtx = mask.getContext('2d'), reflectCtx = reflection.getContext('2d');
   const waterSurface = document.createElement('canvas'), waterSurfaceCtx = waterSurface.getContext('2d');
+  const shore = document.createElement('canvas'), shoreCtx = shore.getContext('2d');
+  const interior = document.createElement('canvas'), interiorCtx = interior.getContext('2d');
+  const reflectedPixels = document.createElement('canvas');
+  const reflectedPixelCtx = reflectedPixels.getContext('2d', { willReadFrequently: true });
+  const bumpSurface = document.createElement('canvas'), bumpCtx = bumpSurface.getContext('2d');
+  let reflectionData = null;
+  const depthMask = document.createElement('canvas');
+  const depthMaskCtx = depthMask.getContext('2d', { willReadFrequently: true });
+  let depthPixels = null;
+  const waterPerm = new Uint16Array(512);
+  const waterShuffle = Array.from({ length: 256 }, (_, index) => index);
+  const waterRandom = random(42819);
+  for (let i = 255; i > 0; i--) {
+    const j = Math.floor(waterRandom() * (i + 1));
+    [waterShuffle[i], waterShuffle[j]] = [waterShuffle[j], waterShuffle[i]];
+  }
+  for (let i = 0; i < 512; i++) waterPerm[i] = waterShuffle[i & 255];
+  function waterNoise(x, y) {
+    const ix = Math.floor(x), iy = Math.floor(y);
+    const fx = x - ix, fy = y - iy;
+    const u = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+    const v = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+    const grad = (hash, dx, dy) => {
+      switch (hash & 7) {
+        case 0: return dx + dy;
+        case 1: return -dx + dy;
+        case 2: return dx - dy;
+        case 3: return -dx - dy;
+        case 4: return dx;
+        case 5: return -dx;
+        case 6: return dy;
+        default: return -dy;
+      }
+    };
+    const a = waterPerm[ix & 255] + (iy & 255);
+    const b = waterPerm[(ix + 1) & 255] + (iy & 255);
+    return lerp(lerp(grad(waterPerm[a], fx, fy), grad(waterPerm[b], fx - 1, fy), u),
+      lerp(grad(waterPerm[a + 1], fx, fy - 1), grad(waterPerm[b + 1], fx - 1, fy - 1), u), v);
+  }
+  function renderBumpWater(opts, sky, light, time) {
+    const w = Math.min(512, engine.width);
+    const groundHeight = engine.height - engine.groundY;
+    const h = Math.max(1, Math.ceil(groundHeight * w / engine.width));
+    if (bumpSurface.width !== w || bumpSurface.height !== h) { bumpSurface.width = w; bumpSurface.height = h; }
+    const image = bumpCtx.createImageData(w, h), data = image.data;
+    const cols = w + 2, heights = new Float32Array(cols * (h + 2));
+    const scale = Math.max(80, opts.rippleScale * 14);
+    const wind = engine.getWind().force;
+    const drift = time * (0.12 + Math.abs(wind) * 0.04);
+    for (let y = 0; y < h + 2; y++) {
+      const depth = (y - 1) / h;
+      const perspective = 0.22 + depth * 0.78;
+      const ny = Math.log(1 + depth * 2) * groundHeight / (scale * 0.32) + drift * 0.4;
+      for (let x = 0; x < cols; x++) {
+        const nx = (x - 1) / w * engine.width / (scale * perspective) + drift + wind * 0.08;
+        heights[y * cols + x] = waterNoise(nx, ny) * 0.9
+          + waterNoise(nx * 1.8 - drift * 0.3, ny * 1.8) * 0.1;
+      }
+    }
+    const tint = engine.parseColor({ blue: '#294956', teal: '#2a5149', brown: '#4a4e39' }[opts.palette]);
+    const sun = engine.parseColor(light.lightColor), haze = engine.parseColor(sky.hazeColor);
+    const rw = reflectedPixels.width, rh = reflectedPixels.height;
+    const amplitude = opts.ripple * (0.8 + Math.abs(wind) * 0.15);
+    for (let y = 0; y < h; y++) {
+      const depth = (y + 0.5) / h;
+      const row = (y + 1) * cols;
+      for (let x = 0; x < w; x++) {
+        const calm = 0.35 + clamp(heights[row + x + 1] + 0.4, 0, 1) * 0.65;
+        const dx = (heights[row + x + 2] - heights[row + x]) * amplitude * 5 * calm;
+        const dy = (heights[(y + 2) * cols + x + 1] - heights[y * cols + x + 1]) * amplitude * 5 * calm;
+        const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+        const viewAngle = clamp((0.24 + depth * 0.38 + dy * 0.25) * inv, 0.02, 1);
+        const fresnel = opts.reflection * (0.55 + Math.pow(1 - viewAngle, 3) * 0.45);
+        const sx = clamp((x + 0.5) / w * rw + dx * (8 + depth * 24), 0, rw - 1.001);
+        const sy = clamp(depth * rh + dy * (5 + depth * 20), 0, rh - 1.001);
+        const x0 = Math.floor(sx), y0 = Math.floor(sy), tx = sx - x0, ty = sy - y0;
+        const i0 = (y0 * rw + x0) * 4, i1 = i0 + 4, i2 = i0 + rw * 4, i3 = i2 + 4;
+        const diffuse = clamp((-dx * light.dirX - dy * light.dirY + 0.7) * inv, 0, 1);
+        const halfX = light.dirX * 0.3;
+        const halfY = (light.dirY - (0.25 + depth * 0.45)) * 0.35;
+        const halfLength = Math.sqrt(halfX * halfX + halfY * halfY + 1);
+        const normalLight = clamp((-dx * halfX - dy * halfY + 1) * inv / halfLength, 0, 1);
+        const glint = Math.pow(normalLight, 110);
+        const sunPath = Math.exp(-Math.pow(((x + 0.5) / w - sky.sun.x) / (0.018 + depth * 0.09), 2));
+        const shimmer = clamp(waterNoise(x * 0.17 + time * 0.8, y * 0.4 - time * 0.5) * 1.8 + 0.25, 0, 1);
+        const crest = Math.pow(clamp(-dy * 1.2, 0, 1), 3) * opts.ripple;
+        const trough = clamp(dy * 0.25, 0, 0.1) * opts.ripple;
+        const index = (y * w + x) * 4;
+        const maskX = clamp(Math.floor((x + 0.5) / w * depthMask.width), 0, depthMask.width - 1);
+        const maskY = clamp(Math.floor((engine.groundY + depth * groundHeight) / engine.height * depthMask.height), 0, depthMask.height - 1);
+        const shoreDepth = depthPixels ? depthPixels[(maskY * depthMask.width + maskX) * 4 + 3] / 255 : 1;
+        const shallows = Math.pow(1 - shoreDepth, 0.7) * (0.65 - opts.depth * 0.3);
+        const bedNoise = waterNoise(x * 0.22, y * 0.35) * 8;
+        for (let c = 0; c < 3; c++) {
+          const reflected = lerp(lerp(reflectionData[i0 + c], reflectionData[i1 + c], tx),
+            lerp(reflectionData[i2 + c], reflectionData[i3 + c], tx), ty);
+          const body = tint[c] * (0.7 + light.intensity * 0.55) * (1 - opts.depth * depth * 0.25);
+          const base = lerp(body, haze[c], Math.pow(1 - depth, 4) * 0.2);
+          const surface = (base * (1 - fresnel) + reflected * fresnel) * (1 - trough)
+            + sun[c] * glint * sunPath * light.intensity * (0.15 + amplitude * 1.6) * (0.35 + shimmer * 0.65)
+            + (diffuse - 0.65) * 8 * amplitude
+            + haze[c] * crest * (0.06 + light.intensity * 0.1);
+          const bed = [111, 93, 62][c] * (0.45 + light.intensity * 0.55) + bedNoise;
+          data[index + c] = lerp(surface, bed, shallows);
+        }
+        data[index + 3] = 255;
+      }
+    }
+    bumpCtx.putImageData(image, 0, 0);
+    waterSurfaceCtx.drawImage(bumpSurface, 0, engine.groundY, engine.width, groundHeight);
+    const sparkleRandom = random(87231);
+    waterSurfaceCtx.save();
+    waterSurfaceCtx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < 100; i++) {
+      const depth = sparkleRandom();
+      const spread = 0.012 + depth * 0.07;
+      const x = (sky.sun.x + (sparkleRandom() - 0.5) * spread * 2) * engine.width;
+      const y = engine.groundY + depth * groundHeight;
+      const phase = sparkleRandom() * Math.PI * 2;
+      const pulse = Math.pow(Math.max(0, Math.sin(time * (1.2 + sparkleRandom()) + phase)), 10);
+      const alpha = pulse * light.intensity * opts.ripple * 0.85;
+      if (alpha < 0.08) continue;
+      const length = (2 + sparkleRandom() * 9) * (0.3 + depth);
+      waterSurfaceCtx.strokeStyle = engine.withAlpha(light.lightColor, alpha);
+      waterSurfaceCtx.lineWidth = 0.6 + depth * 0.6;
+      waterSurfaceCtx.beginPath(); waterSurfaceCtx.moveTo(x - length, y); waterSurfaceCtx.lineTo(x + length, y);
+      if (pulse > 0.9 && i % 9 === 0) {
+        waterSurfaceCtx.moveTo(x, y - length * 0.3); waterSurfaceCtx.lineTo(x, y + length * 0.3);
+      }
+      waterSurfaceCtx.stroke();
+    }
+    waterSurfaceCtx.restore();
+  }
   let waterMaskDirty = true, reflectionDirty = true, lastWaterRender = 0;
   let waterWasDrawn = false;
   const REFLECT_SCALE = 2;
@@ -357,6 +521,8 @@
       if (waterWasDrawn) {
         waterCtx.clearRect(0, 0, engine.width, engine.height);
         waterWasDrawn = false;
+        rockWaterPixels = null;
+        state.rock.dirty = true;
         engine.notifyLayer('water');
       }
       return;
@@ -375,61 +541,88 @@
         });
       }
       waterMaskDirty = false;
+      depthMask.width = 384;
+      depthMask.height = Math.max(1, Math.ceil(engine.height / engine.width * 384));
+      depthMaskCtx.drawImage(mask, 0, 0, depthMask.width, depthMask.height);
+      depthPixels = depthMaskCtx.getImageData(0, 0, depthMask.width, depthMask.height).data;
+      rockWaterCtx.clearRect(0, 0, 256, 128);
+      rockWaterCtx.drawImage(mask, 0, 0, 256, 128);
+      rockWaterPixels = rockWaterCtx.getImageData(0, 0, 256, 128).data;
+      state.rock.dirty = true;
+      interior.width = shore.width = engine.width;
+      interior.height = shore.height = engine.height;
+      interiorCtx.drawImage(mask, 0, 0);
+      interiorCtx.globalCompositeOperation = 'destination-in';
+      for (const [x, y] of [[-10, 0], [10, 0], [0, -5], [0, 5]]) interiorCtx.drawImage(mask, x, y);
+      interiorCtx.globalCompositeOperation = 'source-over';
+      shoreCtx.drawImage(mask, 0, 0);
+      shoreCtx.globalCompositeOperation = 'destination-out';
+      shoreCtx.drawImage(interior, 0, 0);
+      shoreCtx.globalCompositeOperation = 'source-in';
+      shoreCtx.fillStyle = '#738a79';
+      shoreCtx.fillRect(0, 0, engine.width, engine.height);
+      shoreCtx.globalCompositeOperation = 'source-over';
     }
     waterCtx.clearRect(0, 0, engine.width, engine.height);
     if (reflectionDirty) {
       // The reflection is blurred by ripples, so half resolution is plenty
       // and cuts the per-update compositing cost by roughly four times.
       const rw = Math.max(1, Math.ceil(engine.width / REFLECT_SCALE));
-      const rh = Math.max(1, Math.ceil(engine.groundY / REFLECT_SCALE));
+      const rh = Math.max(1, Math.ceil((engine.height - engine.groundY) / REFLECT_SCALE));
       reflection.width = rw; reflection.height = rh;
       const sky = engine.getSky();
-      const gradient = reflectCtx.createLinearGradient(0, 0, 0, rh);
-      sky.sky.forEach((color, i) => gradient.addColorStop(i / 3, color));
-      reflectCtx.fillStyle = gradient; reflectCtx.fillRect(0, 0, rw, rh);
-      const sx = sky.sun.x * rw, sy = sky.sun.y * rh;
-      const glow = reflectCtx.createRadialGradient(sx, sy, 0, sx, sy, rw * 0.1);
-      glow.addColorStop(0, engine.withAlpha(sky.sun.color, 0.9)); glow.addColorStop(1, engine.withAlpha(sky.sun.color, 0));
-      reflectCtx.fillStyle = glow; reflectCtx.fillRect(0, 0, rw, rh);
+      reflectCtx.save();
+      reflectCtx.translate(0, rh); reflectCtx.scale(1, -1);
+      reflectCtx.drawImage(engine.layers.bg.canvas, 0, 0, engine.width, engine.groundY, 0, 0, rw, rh);
+      reflectCtx.restore();
       // Separate source excludes water itself, preventing reflection feedback.
       reflectCtx.save();
       reflectCtx.scale(1 / REFLECT_SCALE, 1 / REFLECT_SCALE);
-      for (const name of ['cloud', 'hill', 'wood', 'leaf', 'folliage', 'rock']) {
+      reflectCtx.translate(0, engine.groundY); reflectCtx.scale(1, -1);
+      for (const name of ['cloud', 'hill', 'wood', 'leaf', 'folliage']) {
         reflectCtx.drawImage(engine.layers[name].canvas, 0, 0);
       }
       reflectCtx.restore();
+      const light = engine.getLighting();
+      reflectCtx.save(); reflectCtx.scale(1 / REFLECT_SCALE, 1 / REFLECT_SCALE);
+      for (const rock of reflectionRocks) {
+        if (!rockInWater(rock.pos.x, rock.pos.y)) continue;
+        const rnd = random(rock.seed);
+        const depth = clamp((rock.pos.y - engine.groundY) / (engine.height - engine.groundY), 0, 1);
+        const size = rock.opts.size * (0.3 + depth * 0.7) * (0.7 + rnd() * 0.6);
+        const rx = size * (0.5 + rnd() * 0.2), ry = size * (0.35 + rnd() * 0.22);
+        const vertices = Array.from({ length: 10 }, (_, i) => {
+          const angle = i / 10 * Math.PI * 2, r = 1 - rnd() * rock.opts.angularity * 0.25;
+          return { x: Math.cos(angle) * r, y: Math.sin(angle) * r };
+        });
+        const sprite = rockSpriteFor(Math.max(8, Math.ceil(rx * 2)), Math.max(8, Math.ceil(ry * 2)), rock.seed, rock.opts, light, vertices);
+        reflectCtx.save();
+        reflectCtx.translate(rock.pos.x, rock.pos.y - engine.groundY - ry * 0.4);
+        reflectCtx.scale(1, -0.65); reflectCtx.globalAlpha = 0.65;
+        reflectCtx.drawImage(sprite, -rx, -ry * 1.6, rx * 2, ry * 1.6);
+        reflectCtx.restore();
+      }
+      reflectCtx.restore();
+      reflectedPixels.width = Math.min(640, reflection.width);
+      reflectedPixels.height = Math.max(2, Math.ceil(reflection.height * reflectedPixels.width / reflection.width));
+      reflectedPixelCtx.drawImage(reflection, 0, 0, reflectedPixels.width, reflectedPixels.height);
+      reflectionData = reflectedPixelCtx.getImageData(0, 0, reflectedPixels.width, reflectedPixels.height).data;
       reflectionDirty = false;
     }
     const sky = engine.getSky(), light = engine.getLighting();
-    waterSurface.width = engine.width; waterSurface.height = engine.height;
-    const tint = { blue: '#254c66', teal: '#215452', brown: '#514d30' }[opts.palette];
-    const gradient = waterSurfaceCtx.createLinearGradient(0, engine.groundY, 0, engine.height);
-    gradient.addColorStop(0, engine.mixColor(sky.hazeColor, lit(tint, 0.9), opts.depth * 0.6));
-    gradient.addColorStop(1, lit(tint, 0.75 - opts.depth * 0.3));
-    waterSurfaceCtx.fillStyle = gradient;
-    waterSurfaceCtx.fillRect(0, engine.groundY, engine.width, engine.height - engine.groundY);
+    if (waterSurface.width !== engine.width || waterSurface.height !== engine.height) {
+      waterSurface.width = engine.width; waterSurface.height = engine.height;
+    }
+    waterSurfaceCtx.clearRect(0, 0, engine.width, engine.height);
     const groundHeight = engine.height - engine.groundY;
-    waterSurfaceCtx.globalAlpha = opts.reflection * (0.85 - opts.depth * 0.25);
-    for (let y = Math.floor(engine.groundY); y < engine.height; y += 2) {
-      const depth = (y - engine.groundY) / groundHeight;
-      const sy = clamp((engine.groundY - depth * engine.groundY) / REFLECT_SCALE,
-        0, Math.max(0, reflection.height - 2 / REFLECT_SCALE));
-      const ripple = Math.sin(y / opts.rippleScale * Math.PI * 2) * opts.ripple * (2 + depth * 14);
-      waterSurfaceCtx.drawImage(reflection, 0, sy, reflection.width, 2 / REFLECT_SCALE,
-        ripple, y, engine.width, 2);
-    }
-    waterSurfaceCtx.globalAlpha = 1;
-    const rnd = random(7391);
-    for (let i = 0; i < 1000; i++) {
-      const x = rnd() * engine.width, y = engine.groundY + rnd() * groundHeight;
-      const depth = (y - engine.groundY) / groundHeight;
-      const nearSun = Math.exp(-Math.pow((x - sky.sun.x * engine.width) / (60 + depth * 180), 2));
-      waterSurfaceCtx.fillStyle = engine.withAlpha(light.lightColor, (0.02 + nearSun * 0.25 * light.intensity) * opts.ripple);
-      waterSurfaceCtx.fillRect(x, y, (3 + rnd() * opts.rippleScale) * (0.3 + depth), 0.6 + depth);
-    }
+    const time = performance.now() / 1000;
+    renderBumpWater(opts, sky, light, time);
     waterSurfaceCtx.globalCompositeOperation = 'destination-in';
     waterSurfaceCtx.drawImage(mask, 0, 0);
     waterSurfaceCtx.globalCompositeOperation = 'source-over';
+    waterSurfaceCtx.globalAlpha = 0.45;
+    waterSurfaceCtx.drawImage(shore, 0, 0);
+    waterSurfaceCtx.globalAlpha = 1;
     waterCtx.save(); waterCtx.beginPath(); waterCtx.rect(0, engine.groundY, engine.width, groundHeight); waterCtx.clip();
     waterCtx.drawImage(waterSurface, 0, 0); waterCtx.restore();
     waterWasDrawn = true;
@@ -454,6 +647,14 @@
     }
     engine.registerTool(id, {
       label: def.label, hint: def.hint,
+      getWaterAnchors() {
+        if (id !== 'water') return [];
+        const anchors = [];
+        for (const stroke of s.strokes) eachStamp(stroke, Math.max(30, stroke.settings.size * 0.4), (pos) => {
+          if (pos.y >= engine.groundY && anchors.length < 160) anchors.push({ ...pos, size: stroke.settings.size });
+        });
+        return anchors;
+      },
       onPointerDown(pos, event) {
         if (event.button !== 0 || (id !== 'hill' && pos.y < engine.groundY)) return;
         s.current = { seed: Math.floor(Math.random() * 1000000), settings: { ...s.settings }, points: [{ x: clamp(pos.x, 0, engine.width) / engine.width, y: clamp(pos.y, 0, engine.height) / engine.height }] };
@@ -472,6 +673,7 @@
         clear() { s.current = null; s.strokes = []; redraw(); }
       },
       tick(time = performance.now()) {
+        if (id === 'water' && hasWater() && time - lastWaterRender > 180) s.dirty = true;
         if (!s.dirty) return;
         if (id === 'water' && !s.current && time - lastWaterRender < 180) return;
         if (id === 'water') { if (s.current) waterMaskDirty = true; lastWaterRender = time; }
@@ -490,5 +692,10 @@
   });
   engine.on('beforeexport', () => {
     if (state.water.dirty) { renderWater(); state.water.dirty = false; }
+  });
+  let lastWindWater = 0;
+  engine.on('windchange', () => {
+    const now = performance.now();
+    if (hasWater() && now - lastWindWater > 600) { state.water.dirty = true; lastWindWater = now; }
   });
 })();

@@ -226,9 +226,11 @@
     ctx.rect(0, 0, engine.width, engine.groundY);
     ctx.clip();
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(surface, 0, 0, gridWidth * scale, gridHeight * scale);
+    ctx.drawImage(surface, cloudDrift, 0, gridWidth * scale, gridHeight * scale);
+    if (cloudDrift > 0) ctx.drawImage(surface, cloudDrift - engine.width, 0, gridWidth * scale, gridHeight * scale);
+    if (cloudDrift < 0) ctx.drawImage(surface, cloudDrift + engine.width, 0, gridWidth * scale, gridHeight * scale);
     ctx.restore();
-    if (full) {
+    if (full || cloudDrift !== 0) {
       engine.notifyLayer('cloud');
     } else {
       const wx0 = rx0 * scale;
@@ -284,6 +286,8 @@
     }
   }
 
+  let cloudDrift = 0;
+  let lastDrift = 0;
   engine.on('skychange', () => {
     dirty = true;
     fullShadePending = true;
@@ -316,7 +320,7 @@
       committed = new Float32Array(density.length);
       rebuild();
     },
-    onReset() { current = null; strokes = []; rebuild(); },
+    onReset() { current = null; strokes = []; cloudDrift = 0; rebuild(); },
     setSettings(patch) {
       const previousBump = settings.bump;
       const previousShadow = settings.shadow;
@@ -334,7 +338,19 @@
       undoStroke() { current = null; strokes.pop(); rebuild(); },
       clearClouds() { current = null; strokes = []; rebuild(); }
     },
-    tick() {
+    tick(time = performance.now()) {
+      if (strokes.length && !current && time - lastDrift > 250) {
+        const elapsed = Math.min(0.3, Math.max(0, (time - lastDrift) / 1000));
+        lastDrift = time;
+        cloudDrift = (cloudDrift + engine.getWind().force * elapsed * 5) % engine.width;
+        const h = engine.groundY;
+        ctx.clearRect(0, 0, engine.width, h + 1);
+        ctx.save(); ctx.beginPath(); ctx.rect(0, 0, engine.width, h); ctx.clip();
+        ctx.drawImage(surface, cloudDrift, 0, gridWidth * scale, gridHeight * scale);
+        ctx.drawImage(surface, cloudDrift + (cloudDrift > 0 ? -engine.width : engine.width), 0, gridWidth * scale, gridHeight * scale);
+        ctx.restore();
+        engine.notifyLayer('cloud');
+      }
       if (previewDirty) {
         if (current) paintStroke(current, true);
         previewDirty = false;

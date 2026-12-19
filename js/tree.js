@@ -25,9 +25,12 @@
   // State
   let branches = [];
   let currentStroke = null;
+  let currentJunction = null;
   let isDrawing = false;
   const woodSnapshot = document.createElement('canvas');
   const woodSnapshotCtx = woodSnapshot.getContext('2d');
+  const joinedWood = document.createElement('canvas');
+  const joinedWoodCtx = joinedWood.getContext('2d');
 
   // Spatial grid for twig attachment points
   const GRID_SIZE = 24;
@@ -426,16 +429,32 @@
     let best = null;
     const consider = (node, branch) => {
       const d = Math.hypot(pt.x - node.x, pt.y - node.y);
-      const reach = node.r + 16;
+      const reach = node.r + (pt.y < groundY ? 16 : 6);
       if (d > reach) return;
       const score = d - node.r;
-      if (!best || score < best.score) best = { node, branch, score };
+      const inside = score <= 6;
+      const depth = branch.rootDepth ?? branch.nodes[0].y;
+      if (!best || (inside && !best.inside) ||
+        (inside && best.inside && depth > best.depth) ||
+        (inside === best.inside && (!inside || depth === best.depth) && score < best.score)) {
+        best = { node, branch, score, inside, depth };
+      }
+    };
+
+    const considerLimb = (nodes, branch) => {
+      for (let i = 1; i < nodes.length; i++) {
+        const a = nodes[i - 1], b = nodes[i];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const lengthSquared = dx * dx + dy * dy;
+        const t = lengthSquared ? clamp(((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lengthSquared, 0, 1) : 0;
+        consider({ x: a.x + dx * t, y: a.y + dy * t, r: lerp(a.r, b.r, t) }, branch);
+      }
     };
 
     for (const b of branches) {
-      for (const n of b.nodes) consider(n, b);
+      considerLimb(b.nodes, b);
       for (const twig of b.subTwigs) {
-        for (const n of twig.nodes) consider(n, b);
+        considerLimb(twig.nodes, b);
       }
     }
     return best;
@@ -711,11 +730,11 @@
   }
 
   // Smooth & organically perturb a raw user stroke
-  function morphStrokeToBranch(rawPoints) {
+  function morphStrokeToBranch(rawPoints, junction = findJunction(rawPoints[0])) {
     if (rawPoints.length < 2) return null;
 
     // Resample points evenly
-    const resampled = [rawPoints[0]];
+    const resampled = [{ ...rawPoints[0] }];
     const step = 6;
     let accDist = 0;
 
@@ -765,7 +784,6 @@
 
     // If the stroke starts on an existing limb, snap to it, inherit its bark
     // palette and match its width so the join reads as one continuous tree.
-    const junction = findJunction(startPt);
     let baseRadius;
     let tipRadius;
     let rootFlareEnabled = false;
@@ -887,7 +905,8 @@
       subTwigs,
       palette,
       seed,
-      junction
+      junction,
+      rootDepth: junction ? junction.branch.rootDepth ?? junction.branch.nodes[0].y : startPt.y
     };
   }
 
@@ -1460,22 +1479,23 @@
     twigGrid.clear();
     twigNodes = [];
 
-    const registerNode = (pt) => {
+    const registerNode = (pt, rootDepth) => {
       // Only attach leaves to thinner branches/twigs above the ground
       if (pt.r <= 6.5 && pt.y < groundY - 12) {
-        twigNodes.push(pt);
+        const anchor = { ...pt, rootDepth };
+        twigNodes.push(anchor);
         const gx = Math.floor(pt.x / GRID_SIZE);
         const gy = Math.floor(pt.y / GRID_SIZE);
         const key = `${gx},${gy}`;
         if (!twigGrid.has(key)) twigGrid.set(key, []);
-        twigGrid.get(key).push(pt);
+        twigGrid.get(key).push(anchor);
       }
     };
 
     for (const b of branches) {
-      for (const n of b.nodes) registerNode(n);
+      for (const n of b.nodes) registerNode(n, b.rootDepth);
       for (const twig of b.subTwigs) {
-        for (const tn of twig.nodes) registerNode(tn);
+        for (const tn of twig.nodes) registerNode(tn, b.rootDepth);
       }
     }
   }
@@ -1515,13 +1535,13 @@
 
     for (const b of branches) {
       const base = b.nodes[0];
-      if (!base || Math.abs(base.y - groundY) > 42) continue;
+      if (!base || b.junction || base.y < groundY - 18) continue;
       let topY = base.y;
       for (const n of b.nodes) if (n.y < topY) topY = n.y;
-      const trunkH = Math.max(24, groundY - topY);
+      const trunkH = Math.max(24, base.y - topY);
       const len = trunkH * (0.14 + horizontal * 0.95);
       const offX = dirSign * len;
-      const cy = groundY + clamp(len * 0.06, 0, 20) + 3;
+      const cy = base.y + clamp(len * 0.06, 0, 20) + 3;
 
       // Trunk shadow: soft elongated ellipse stretching away from the sun.
       drawSoftShadow(
@@ -1547,11 +1567,11 @@
     // Tight contact darkening directly under each rooted trunk.
     for (const b of branches) {
       const base = b.nodes[0];
-      if (!base || Math.abs(base.y - groundY) > 22) continue;
+      if (!base || b.junction || base.y < groundY - 18) continue;
       drawSoftShadow(
         ctx,
         base.x + dirSign * base.r * 0.35,
-        groundY + 2,
+        base.y + 2,
         base.r * 2.1,
         base.r * 0.55 + 3,
         0.42 * strength
@@ -1564,10 +1584,26 @@
     if (!width) return;
     woodCtx.clearRect(0, 0, width, height);
     drawGroundShadows(woodCtx);
-    // Children are created after their parent. Paint them underneath it so
-    // their buried bases do not leave a cut-off cap across the parent trunk.
-    for (let i = branches.length - 1; i >= 0; i--) {
-      renderBranch(woodCtx, branches[i]);
+    const ordered = branches.map((branch, index) => ({ branch, index }))
+      .sort((a, b) => (a.branch.rootDepth ?? a.branch.nodes[0].y) - (b.branch.rootDepth ?? b.branch.nodes[0].y) || a.index - b.index);
+    for (const { branch } of ordered) {
+      if (!branch.junction) { renderBranch(woodCtx, branch); continue; }
+      if (joinedWood.width !== width || joinedWood.height !== height) {
+        joinedWood.width = width; joinedWood.height = height;
+      }
+      joinedWoodCtx.clearRect(0, 0, width, height);
+      renderBranch(joinedWoodCtx, branch);
+      const joint = branch.nodes[0];
+      const radius = Math.max(8, joint.r * 2);
+      const blend = joinedWoodCtx.createRadialGradient(joint.x, joint.y, 0, joint.x, joint.y, radius);
+      blend.addColorStop(0, 'rgba(255,255,255,0)');
+      blend.addColorStop(0.2, 'rgba(255,255,255,0.12)');
+      blend.addColorStop(1, '#fff');
+      joinedWoodCtx.globalCompositeOperation = 'destination-in';
+      joinedWoodCtx.fillStyle = blend;
+      joinedWoodCtx.fillRect(0, 0, width, height);
+      joinedWoodCtx.globalCompositeOperation = 'source-over';
+      woodCtx.drawImage(joinedWood, 0, 0);
     }
     woodSnapshot.width = woodCtx.canvas.width;
     woodSnapshot.height = woodCtx.canvas.height;
@@ -1602,10 +1638,13 @@
   function onPointerDown(pos) {
     isDrawing = true;
     // Snap near ground if user starts close to ground plane
-    if (Math.abs(pos.y - groundY) < 18) {
-      pos.y = groundY + 3;
-    }
-    currentStroke = [pos];
+    currentJunction = findJunction(pos);
+    const start = { ...pos };
+    if (currentJunction) {
+      start.x = currentJunction.node.x;
+      start.y = currentJunction.node.y;
+    } else if (Math.abs(start.y - groundY) < 18) start.y = groundY + 3;
+    currentStroke = [start];
   }
 
   function onPointerMove(pos) {
@@ -1618,12 +1657,13 @@
     if (!isDrawing) return;
     isDrawing = false;
     if (event?.type !== 'pointercancel' && currentStroke && currentStroke.length >= 2) {
-      const branch = morphStrokeToBranch(currentStroke);
+      const branch = morphStrokeToBranch(currentStroke, currentJunction);
       if (branch) {
         branches.push(branch);
       }
     }
     currentStroke = null;
+    currentJunction = null;
     redrawAllWood();
   }
 
@@ -1667,7 +1707,7 @@
     }
   }
 
-  function createFoliageCluster(x, y, palette, shape = currentLeafShape()) {
+  function createFoliageCluster(x, y, palette, shape = currentLeafShape(), rootDepth = groundY) {
     // Generate a painterly multi-leaf cluster so trees look lush & full
     const leaves = [];
     const countBase = shape === 'pine' ? 10 : shape === 'maple' ? 6 : 7;
@@ -1711,6 +1751,7 @@
       y,
       phase: Math.random() * Math.PI * 2,
       stiffness: 0.6 + Math.random() * 0.7,
+      rootDepth,
       leaves
     });
     staticLeavesDirty = true;
@@ -1757,12 +1798,12 @@
   }
 
   function renderStaticLeaves(target, force) {
-    for (const cluster of attachedClusters) {
+    for (const cluster of [...attachedClusters].sort((a, b) => (a.rootDepth ?? groundY) - (b.rootDepth ?? groundY))) {
       const swayX = force * (1.8 + Math.sin(windPhase * 1.4 + cluster.phase) * 0.6 * cluster.stiffness);
       const swayY = Math.sin(windPhase * 1.1 + cluster.phase) * Math.abs(force) * 0.15 * cluster.stiffness;
       for (const leaf of cluster.leaves) {
         drawLeaf(target, cluster.x + leaf.dx + swayX, cluster.y + leaf.dy + swayY,
-          leaf.size, leaf.rot + swayX * 0.04, leaf.color, leaf.variant, leaf.tilt, leaf.shape);
+          leaf.size * (leaf.grow ?? 1), leaf.rot + swayX * 0.04, leaf.color, leaf.variant, leaf.tilt, leaf.shape);
       }
     }
     for (const leaf of settledLeaves) {
@@ -1776,14 +1817,28 @@
     if (!width || !height) return;
     const wasWindy = windForce !== 0;
     const shedding = attachedClusters.some((cluster) => cluster.leaves.some((leaf) => leaf.shedDelay != null));
+    const growing = attachedClusters.some((cluster) => cluster.leaves.some((leaf) => leaf.grow != null));
+    if (!fallingLeaves.length && !windForce && !growing && !leavesDirty && !staticLeavesDirty && time - lastAmbientRender < 100) return;
+    lastAmbientRender = time;
     windForce *= Math.exp(-(shedding ? 0.3 : 2.5) * delta);
     if (Math.abs(windForce) < 0.02) windForce = 0;
-    if (!fallingLeaves.length && !windForce && !wasWindy && !leavesDirty && !staticLeavesDirty) return;
+    if (!fallingLeaves.length && !windForce && !(ambientWind && attachedClusters.length) && !growing && !wasWindy && !leavesDirty && !staticLeavesDirty) return;
     if (!leafLight) leafLight = currentLight();
     const step = delta * 60;
     windPhase += delta * 1.5;
-    const currentWind = windForce;
+    const currentWind = windForce + ambientWind;
     const coldSeason = ['autumn', 'winter'].includes(engine.getSkyState().season);
+
+    if (growing) {
+      for (const cluster of attachedClusters) for (const leaf of cluster.leaves) {
+        if (leaf.grow == null) continue;
+        leaf.budDelay -= delta;
+        if (leaf.budDelay > 0) continue;
+        leaf.grow = Math.min(1, leaf.grow + delta * 0.3);
+        if (leaf.grow === 1) { delete leaf.grow; delete leaf.budDelay; }
+      }
+      staticLeavesDirty = true;
+    }
 
     if (shedding) {
       for (const cluster of attachedClusters) {
@@ -1825,7 +1880,7 @@
         createFoliageCluster(
           hitNode.x + (Math.random() - 0.5) * 10,
           hitNode.y + (Math.random() - 0.5) * 10,
-          leaf.palette, leaf.shape
+          leaf.palette, leaf.shape, hitNode.rootDepth
         );
         fallingLeaves.splice(i, 1);
         continue;
@@ -1841,8 +1896,8 @@
     }
 
     leafCtx.clearRect(0, 0, width, height);
-    if (windForce) {
-      renderStaticLeaves(leafCtx, windForce);
+    if (currentWind) {
+      renderStaticLeaves(leafCtx, currentWind);
     } else {
       if (staticLeavesDirty) {
         staticLeafCtx.clearRect(0, 0, width, height);
@@ -1914,6 +1969,7 @@
   }
 
   function clearLeaves() {
+    dormantClusters = [];
     fallingLeaves = [];
     settledLeaves = [];
     attachedClusters = [];
@@ -1922,6 +1978,9 @@
   }
 
   function resetCanvas() {
+    currentStroke = null;
+    currentJunction = null;
+    isDrawing = false;
     branches = [];
     clearLeaves();
     redrawAllWood();
@@ -1993,17 +2052,46 @@
 
   // Re-light wood and invalidate baked leaf lighting when sky conditions change.
   let previousSeason = engine.getSkyState().season;
+  let dormantClusters = [];
+  let ambientWind = 0;
+  let lastAmbientRender = -Infinity;
+  engine.on('windchange', ({ force }) => { ambientWind = force; });
   engine.on?.('skychange', () => {
     const season = engine.getSkyState().season;
     if (season !== previousSeason && (season === 'autumn' || season === 'winter')) {
       windForce = (Math.random() < 0.5 ? -1 : 1) * (season === 'winter' ? 16 : 12);
       for (const cluster of attachedClusters) {
+        const deciduous = cluster.leaves.filter((leaf) => !leaf.evergreen);
+        if (deciduous.length && !dormantClusters.some((item) => item.x === cluster.x && item.y === cluster.y)) {
+          dormantClusters.push({ ...cluster, leaves: deciduous.map((leaf) => ({ ...leaf, shedDelay: undefined })) });
+        }
         for (const leaf of cluster.leaves) {
-          if (!leaf.evergreen) leaf.shedDelay = Math.random() * 2.5;
+          if (!leaf.evergreen) {
+            leaf.summerColor ||= leaf.color;
+            if (season === 'autumn') leaf.color = engine.mixColor(leaf.color,
+              ['#d89a36', '#c45b32', '#b94438'][Math.floor(Math.random() * 3)], 0.8);
+            leaf.shedDelay = 0.8 + Math.random() * 2.5;
+          }
         }
       }
       for (const leaf of fallingLeaves) if (!leaf.evergreen) leaf.catchChance = 0;
       engine.emit('windgust', { force: windForce, seasonal: true });
+      leavesDirty = true;
+    }
+    if (season !== previousSeason && (season === 'spring' || season === 'summer')) {
+      for (const cluster of attachedClusters) {
+        for (const leaf of cluster.leaves) {
+          delete leaf.shedDelay;
+          if (leaf.summerColor) leaf.color = leaf.summerColor;
+        }
+      }
+      for (const cluster of dormantClusters) {
+        const existing = attachedClusters.find((item) => item.x === cluster.x && item.y === cluster.y);
+        const leaves = cluster.leaves.map((leaf) => ({ ...leaf, color: leaf.summerColor || leaf.color, grow: 0.05, budDelay: Math.random() * 2 }));
+        if (existing) existing.leaves = [...existing.leaves.filter((leaf) => leaf.evergreen), ...leaves];
+        else attachedClusters.push({ ...cluster, leaves });
+      }
+      dormantClusters = [];
       leavesDirty = true;
     }
     previousSeason = season;
@@ -2020,9 +2108,12 @@
       return {
         attached: attached.length, evergreen: attached.filter((leaf) => leaf.evergreen).length,
         shedding: attached.filter((leaf) => leaf.shedDelay != null).length,
-        falling: fallingLeaves.length, settled: settledLeaves.length, windForce
+        falling: fallingLeaves.length, settled: settledLeaves.length, windForce,
+        dormant: dormantClusters.reduce((sum, cluster) => sum + cluster.leaves.length, 0),
+        budding: attached.filter((leaf) => leaf.grow != null).length
       };
     },
+    getTreeDepths: () => branches.map((branch) => ({ rootDepth: branch.rootDepth, attached: Boolean(branch.junction) })),
     getBranchAnchors() {
       const stride = Math.max(1, Math.ceil(twigNodes.length / 200));
       return twigNodes.filter((node, index) => index % stride === 0)
@@ -2047,6 +2138,7 @@
     onDeactivate() {
       isDrawing = false;
       currentStroke = null;
+      currentJunction = null;
       redrawAllWood();
     },
 

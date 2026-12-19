@@ -54,6 +54,8 @@
   let overlayNeeded = false;
   let overlayRenderer = null;
   const overlayRenderers = new Set();
+  let windState = { force: 0, gust: 0 };
+  on('windchange', (state) => { windState = { ...state }; });
 
   function requestRender() {
     frameNeeded = true;
@@ -1018,8 +1020,11 @@
     addOverlayRenderer,
     getHabitat: () => ({
       flowers: tools.get('folliage')?.getFlowerAnchors?.() || [],
-      branches: tools.get('tree')?.getBranchAnchors?.() || []
+      branches: tools.get('tree')?.getBranchAnchors?.() || [],
+      grass: tools.get('folliage')?.getGrassAnchors?.() || [],
+      water: tools.get('water')?.getWaterAnchors?.() || []
     }),
+    getWind: () => ({ ...windState }),
     showEntireScene,
     getViewState: () => ({ ...view, width: viewportWidth, height: viewportHeight, fit: fitZoom() }),
 

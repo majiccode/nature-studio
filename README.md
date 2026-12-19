@@ -20,6 +20,10 @@ A browser-based landscape painter with organic trees, wildflower meadows, reflec
 - **Sky & clouds** — Move from starry nights to sunrise and golden hour. Paint volumetric-looking clouds and adjust haze, sun glow, and exposure; scene lighting follows the sky.
 - **Camera effects** — Finish with an ordered stack of vignette, film grain, chromatic aberration, saturation, contrast, and warm grading, alongside HDR bloom and ACES tone mapping.
 - **Explore & export** — Zoom and pan around your landscape, fit the entire scene, and save the current view as a PNG.
+- **Seasonal cycles** — Deciduous leaves turn warm autumn colours and blow away, then bud again in spring. Wildflowers fall and return; pine foliage remains evergreen.
+- **Weather on the landscape** — Rain rings ripple across water, puddles collect and dry, and cold mornings frost the scene. Winter storms accumulate snow; dense summer storms bring lightning and occasional brief tree fires.
+- **Wildlife** — Wildflowers attract butterflies, birds perch and hop between branches, dragonflies visit water, and summer evenings glow with fireflies. Regular fly-bys include loose starling flocks and migrating geese in V formations.
+- **Shared wind & optional sound** — A gentle breeze connects clouds, foliage, insects, rain, and water. Use **Sound Off / On** for synthesized wind, rain, birds, and delayed thunder.
 
 ## Get painting
 
@@ -64,6 +68,8 @@ The scene is painted into separate Canvas 2D layers for the background, clouds, 
 | `js/folliage.js` | Grass, moss, and wildflowers |
 | `js/landscape.js` | Hills, rocks, and reflective water |
 | `js/sky.js`, `js/cloud.js` | Sky controls and cloud painting |
+| `js/weather.js`, `js/environment.js` | Storms, snow, wind, rain ripples, puddles, and frost |
+| `js/wildlife.js`, `js/ambience.js` | Seasonal wildlife and optional synthesized ambient sound |
 | `js/hdr.js`, `js/camera.js` | WebGL compositing and camera effects |
 | `js/ui.js` | Tool panels and settings |
 | `assets/` | Bark textures |

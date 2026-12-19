@@ -31,6 +31,10 @@
   let flowers = [];
   let fallingFlowers = [];
   let detachedFlowers = [];
+  let dormantFlowers = [];
+  let ambientWind = 0;
+  let coverSeason = engine.getSkyState().season;
+  let lastAmbientRender = -Infinity;
   let settledDirty = true;
   let windForce = 0;
   let windPhase = 0;
@@ -51,6 +55,7 @@
     const shade = (color) => engine.mixColor(light.shadowColor, color, 0.3 + light.intensity * 0.7);
     ctx.save();
     ctx.translate(x, y);
+    ctx.scale(flower.grow ?? 1, flower.grow ?? 1);
     ctx.rotate(flower.angle + (falling ? Math.sin(flower.progress * 10 + flower.phase) * 0.6 : 0));
     ctx.scale(1, falling ? 0.75 + Math.sin(flower.progress * 16) * 0.2 : flower.tilt);
     for (let i = 0; i < type.petals; i++) {
@@ -150,7 +155,7 @@
     const t = Math.min(1, flower.progress);
     return {
       x: tip.x + Math.sin(t * Math.PI) * Math.sin(t * 9 + flower.phase) * 24 +
-        windForce * (1.2 + Math.sin(windPhase + flower.phase) * 0.4),
+        (windForce + ambientWind) * (1.2 + Math.sin(windPhase + flower.phase) * 0.4),
       y: lerp(-flower.size * 3, tip.y, t)
     };
   }
@@ -175,8 +180,8 @@
 
   function renderFlowerLayer() {
     ctx.clearRect(0, 0, engine.width, engine.height);
-    if (windForce) {
-      ctx.drawImage(snapshot, 0, 0);
+    if (windForce || ambientWind) {
+      ctx.drawImage(snapshot, ambientWind * 2, 0);
       renderFlowers(flowers);
     } else {
       if (settledDirty) {
@@ -441,10 +446,22 @@
     redraw();
   }
 
-  engine.on('skychange', redraw);
+  engine.on('windchange', ({ force }) => { ambientWind = force; });
+  engine.on('skychange', () => {
+    const season = engine.getSkyState().season;
+    if (season !== coverSeason && (season === 'spring' || season === 'summer')) {
+      for (const flower of dormantFlowers) if (grassTips.has(flower.target)) {
+        flowers.push({ ...flower, progress: 1, grow: 0.05 });
+      }
+      dormantFlowers = [];
+    }
+    coverSeason = season;
+    redraw();
+  });
   engine.on('windgust', ({ force, seasonal }) => {
     windForce = force;
     if (seasonal) {
+      dormantFlowers.push(...flowers.map((flower) => ({ ...flower })));
       for (const flower of [...flowers, ...fallingFlowers]) {
         if (flower.progress < 0) continue;
         const position = flowerPosition(flower);
@@ -464,6 +481,10 @@
   engine.registerTool('folliage', {
     label: 'Folliage',
     getFlowerState: () => ({ attached: flowers.length, incoming: fallingFlowers.length, detached: detachedFlowers.length, windForce }),
+    getGrassAnchors() {
+      const stride = Math.max(1, Math.ceil(grassTips.size / 160));
+      return [...grassTips.values()].filter((tip, index) => index % stride === 0).map((tip) => ({ ...tip }));
+    },
     getFlowerAnchors() {
       return flowers.map((flower) => {
         const position = flowerPosition(flower);
@@ -492,6 +513,7 @@
       flowers = [];
       fallingFlowers = [];
       detachedFlowers = [];
+      dormantFlowers = [];
       windForce = 0;
       activeStroke = null;
       redraw();
@@ -508,7 +530,7 @@
     },
     actions: {
       wildflowerShower,
-      clearFlowers() { flowers = []; fallingFlowers = []; detachedFlowers = []; settledDirty = true; dirty = true; },
+      clearFlowers() { flowers = []; fallingFlowers = []; detachedFlowers = []; dormantFlowers = []; settledDirty = true; dirty = true; },
       undoStroke() { activeStroke = null; strokes.pop(); redraw(); },
       clearCover() { activeStroke = null; strokes = []; redraw(); }
     },
@@ -516,10 +538,21 @@
       const delta = lastTime == null ? 0 : Math.min(0.05, Math.max(0, (time - lastTime) / 1000));
       lastTime = time;
       const wasWindy = windForce !== 0;
+      const growing = flowers.some((flower) => flower.grow != null);
+      if (!dirty && !fallingFlowers.length && !detachedFlowers.length && !windForce && !growing && time - lastAmbientRender < 100) return;
+      lastAmbientRender = time;
       windForce *= Math.exp(-2.5 * delta);
       if (Math.abs(windForce) < 0.02) windForce = 0;
-      if (!dirty && !fallingFlowers.length && !detachedFlowers.length && !windForce && !wasWindy) return;
+      if (!dirty && !fallingFlowers.length && !detachedFlowers.length && !windForce && !(ambientWind && strokes.length) && !growing && !wasWindy) return;
       windPhase += delta * 1.5;
+      if (growing) {
+        for (const flower of flowers) {
+          if (flower.grow == null) continue;
+          flower.grow = Math.min(1, flower.grow + delta * 0.35);
+          if (flower.grow === 1) delete flower.grow;
+        }
+        settledDirty = true;
+      }
       for (let i = detachedFlowers.length - 1; i >= 0; i--) {
         const flower = detachedFlowers[i];
         flower.delay -= delta;

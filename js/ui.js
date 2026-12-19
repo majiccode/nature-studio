@@ -6,7 +6,6 @@
   const closePanelBtn = document.getElementById('closePanel');
   const statusEl = document.getElementById('status');
   const statusText = document.getElementById('statusText');
-  const hint = document.getElementById('hint');
   const toolButtons = Array.from(document.querySelectorAll('.tool-btn'));
 
   const thicknessInput = document.getElementById('thickness');
@@ -90,9 +89,6 @@
     statusText.textContent = tool
       ? `${tool.label} ${tool.nonBrush ? 'active' : 'brush active'}`
       : 'Idle';
-    hint.textContent = tool
-      ? tool.hint
-      : 'Select a brush on the left to begin';
   }
 
   function applySettings() {

@@ -29,6 +29,7 @@
       <button id="topbarSaveBtn" class="topbar-btn accent">Save PNG</button>
       <button id="topbarResetBtn" class="topbar-btn">Reset Canvas</button>
       <button id="showSceneBtn" class="topbar-btn" title="Fit the entire landscape in the view">Show Entire Scene</button>
+      <button id="ambientSoundBtn" class="topbar-btn" aria-pressed="false" title="Optional wind, rain, birds and distant thunder">Sound Off</button>
       <span id="zoomValue" class="zoom-value" aria-label="Scene zoom" title="Scroll or pinch to zoom · Cmd/Ctrl + drag to pan">100%</span>
     </div>
     <div class="spacer"></div>
@@ -98,7 +99,6 @@
       <canvas id="rockCanvas"></canvas>
       <canvas id="snowCanvas"></canvas>
       <canvas id="viewCanvas" aria-label="Landscape drawing canvas. Scroll or pinch to zoom. Hold Command or Control and drag to pan."></canvas>
-      <div id="hint">Select a brush on the left to begin</div>
     </main>
 
     <aside id="properties" class="properties" aria-hidden="true" aria-label="Tree brush properties">
@@ -497,7 +497,9 @@
 <script src="js/cloud.js"></script>
 <script src="js/landscape.js"></script>
 <script src="js/weather.js"></script>
+<script src="js/environment.js"></script>
 <script src="js/wildlife.js"></script>
+<script src="js/ambience.js"></script>
 <script src="js/camera.js"></script>
 <script src="js/ui.js"></script>
 </body>
