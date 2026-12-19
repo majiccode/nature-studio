@@ -625,7 +625,7 @@
       reflectCtx.save();
       reflectCtx.scale(1 / REFLECT_SCALE, 1 / REFLECT_SCALE);
       reflectCtx.translate(0, engine.groundY); reflectCtx.scale(1, -1);
-      for (const name of ['cloud', 'hill', 'wood', 'leaf', 'folliage']) {
+      for (const name of ['cloud', 'hill', 'scenery', 'wood', 'leaf', 'folliage']) {
         reflectCtx.drawImage(engine.layers[name].canvas, 0, 0);
       }
       reflectCtx.restore();
@@ -711,6 +711,10 @@
         redraw();
       },
       deleteObject(index) { s.strokes.splice(index, 1); redraw(); },
+      varyObject(index) {
+        const stroke = s.strokes[index]; if (!stroke) return;
+        stroke.seed = Math.floor(Math.random() * 1000000); redraw();
+      },
       addStroke(points, patch = {}) {
         s.strokes.push({ seed: Math.floor(Math.random() * 1000000), settings: { ...s.settings, ...patch },
           points: points.map((p) => ({ x: p.x / engine.width, y: p.y / engine.height })) }); redraw();

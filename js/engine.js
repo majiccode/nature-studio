@@ -6,6 +6,7 @@
     { name: 'hill', id: 'hillCanvas' },
     { name: 'dirt', id: 'dirtCanvas' },
     { name: 'water', id: 'waterCanvas' },
+    { name: 'scenery', id: 'sceneryCanvas' },
     { name: 'wood', id: 'woodCanvas' },
     { name: 'leaf', id: 'leafCanvas' },
     { name: 'folliage', id: 'folliageCanvas' },
@@ -939,7 +940,7 @@
       ctx.clearRect(0, 0, width, height);
     }
     if (hdr) {
-      for (const name of ['cloud', 'hill', 'dirt', 'water', 'wood', 'leaf', 'folliage', 'rock', 'snow']) {
+      for (const name of ['cloud', 'hill', 'dirt', 'water', 'scenery', 'wood', 'leaf', 'folliage', 'rock', 'snow']) {
         hdr.markDirty(name);
       }
     }
@@ -1033,6 +1034,7 @@
       (instance.getObjects?.() || []).map((object) => ({ ...object, tool }))),
     transformObject: (tool, id, transform) => tools.get(tool)?.transformObject?.(id, transform),
     deleteObject: (tool, id) => tools.get(tool)?.deleteObject?.(id),
+    varyObject: (tool, id) => tools.get(tool)?.varyObject?.(id),
 
     // Sky / lighting API
     setSky,

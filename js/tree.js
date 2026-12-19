@@ -480,6 +480,7 @@
   }
 
   function currentLeafPalette() {
+    if (settings.leafColors?.length && currentLeafShape() !== 'pine') return settings.leafColors;
     return LEAF_PALETTES[settings.foliage] || LEAF_PALETTES.summer;
   }
 
@@ -771,6 +772,12 @@
     const scale = settings.thickness;
     const wiggle = settings.organic;
     let palette = BARK_PALETTES[settings.bark];
+    if (settings.barkTint) {
+      palette = { ...palette };
+      for (const key of ['base', 'midtone', 'highlight', 'rim', 'shadow', 'deepShadow']) {
+        if (palette[key]) palette[key] = engine.mixColor(palette[key], settings.barkTint, 0.2);
+      }
+    }
 
     // Deterministic seed drives both Perlin shape noise and bark sampling.
     const seed = (Math.random() * 1e9) | 0;
@@ -909,7 +916,8 @@
       seed,
       junction,
       rootDepth: junction ? junction.branch.rootDepth ?? junction.branch.nodes[0].y : startPt.y,
-      treeId: junction ? junction.branch.treeId ?? junction.branch.seed : seed
+      treeId: junction ? junction.branch.treeId ?? junction.branch.seed : seed,
+      species: junction ? junction.branch.species : settings.species
     };
   }
 
@@ -2224,6 +2232,27 @@
       dormantClusters = dormantClusters.filter((c) => !depths.has(c.rootDepth));
       staticLeavesDirty = true; leavesDirty = true; redrawAllWood();
     },
+    varyObject(id) {
+      const group = branches.filter((b) => (b.treeId ?? b.seed) === id);
+      const root = group.find((b) => !b.junction); if (!root) return;
+      const base = root.nodes[0], top = Math.min(...group.flatMap((b) => b.nodes.map((n) => n.y)));
+      const seed = Math.random() * 1000;
+      const shift = (node) => {
+        const amount = clamp((base.y - node.y) / Math.max(1, base.y - top), 0, 1);
+        node.x += Math.sin(node.y * 0.017 + seed) * amount * 10;
+        node.y += Math.sin(node.x * 0.013 + seed) * amount * 3;
+      };
+      for (const branch of group) {
+        for (const nodes of [branch.nodes, ...branch.subTwigs.map((t) => t.nodes)]) for (const node of nodes) shift(node);
+        if (branch.junction) shift(branch.junction.node);
+        branch.treeId = id;
+        branch.seed = Math.floor(Math.random() * 1e9); branchSprites.delete(branch);
+      }
+      for (const cluster of [...attachedClusters, ...dormantClusters]) if (cluster.rootDepth === root.rootDepth) {
+        shift(cluster); for (const leaf of cluster.leaves) leaf.rot += (Math.random() - 0.5) * 0.6;
+      }
+      staticLeavesDirty = true; leavesDirty = true; redrawAllWood();
+    },
     plantTree(pos, treeHeight = 260, species = settings.species, deferRender = false) {
       const old = { ...settings };
       const depth = clamp((pos.y - groundY) / Math.max(1, height - groundY), 0, 1);
@@ -2323,5 +2352,8 @@
     tick(time) {
       updateAndRenderLeaves(time);
     }
+  });
+  engine.on('paintingpalette', ({ colors }) => {
+    settings.leafColors = colors.leaves; settings.barkTint = colors.bark;
   });
 })();

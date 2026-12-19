@@ -20,7 +20,7 @@
     const value = Number(event.target.value); settings[key] = key === 'size' ? value : value / 100;
     document.getElementById(`dirt-${key}-value`).textContent = `${value}${key==='size'?' px':'%'}`;
   };
-  document.getElementById('dirt-palette').onchange = (event) => { settings.palette = event.target.value; };
+  document.getElementById('dirt-palette').onchange = (event) => { settings.palette = event.target.value; delete settings.color; };
   function random(seed) { return () => { seed = (Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; }; }
   function render() {
     ctx.clearRect(0,0,engine.width,engine.height);
@@ -28,7 +28,7 @@
     const light=engine.getLighting();
     for (const stroke of [...strokes,...(current?[current]:[])]) {
       const rnd=random(stroke.seed),opts=stroke.settings;
-      const color=engine.mixColor(light.shadowColor,palettes[opts.palette],0.4+light.intensity*0.6);
+      const color=engine.mixColor(light.shadowColor,opts.color || palettes[opts.palette],0.4+light.intensity*0.6);
       const stamp=(x,y)=>{
         const depth=Math.max(0,Math.min(1,(y-engine.groundY)/(engine.height-engine.groundY)));
         const rx=opts.size*(0.25+depth*0.75)*0.5,ry=rx*(0.3+depth*0.2);
@@ -59,4 +59,5 @@
   });
   for(const [id,action] of [['dirtUndo','undo'],['dirtClear','clear']])document.getElementById(id).onclick=()=>{engine.getTool('dirt').actions[action]();engine.emit('scenecommit');};
   engine.on('skychange',()=>{dirty=true;});
+  engine.on('paintingpalette',({colors})=>{settings.color=colors.soil;});
 })();

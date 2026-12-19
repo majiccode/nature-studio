@@ -7,6 +7,13 @@
   let guides = [], guideStep = -1, recording = false;
   const finish = { mist: 0, details: false };
   let forestJob = 0, forestBusy = false;
+  let selectedPalette = null;
+  const paintingPalettes = {
+    woodland: { label: 'Soft Woodland', grass: '#59774b', accent: '#a8b879', soil: '#6d5a42', bark: '#74624d', leaves: ['#3e6343', '#587c4c', '#759559', '#96ac72'] },
+    autumn: { label: 'Warm Autumn', grass: '#82734a', accent: '#bfa163', soil: '#856344', bark: '#79533b', leaves: ['#a14f32', '#c97938', '#dca548', '#855b39'] },
+    pastel: { label: 'Pastel Spring', grass: '#87a879', accent: '#c0cc95', soil: '#948473', bark: '#928071', leaves: ['#8fab87', '#b4c99d', '#a3bd9a', '#d2d7ae'] },
+    moon: { label: 'Moonlit Blue', grass: '#4f7372', accent: '#91aeb1', soil: '#535e67', bark: '#62717c', leaves: ['#385f68', '#507d83', '#6d959b', '#8eaeb5'] }
+  };
   const panel = document.createElement('aside');
   panel.className = 'properties studio-panel'; panel.id = 'studioPanel';
   panel.setAttribute('aria-label', 'Easy painting studio'); panel.setAttribute('aria-hidden', 'true');
@@ -26,6 +33,15 @@
   button.onclick = () => open(!panel.classList.contains('open'));
   panel.querySelector('.panel-close').onclick = () => open(false);
   const message = (text) => { document.getElementById('studioMessage').textContent = text; };
+  const variationButton = document.createElement('button'); variationButton.id = 'studioVary';
+  variationButton.className = 'action-btn'; variationButton.textContent = 'Try Another Shape';
+  document.getElementById('studioDelete').parentElement.appendChild(variationButton);
+  const palettesSection = document.createElement('section'); palettesSection.className = 'panel-section';
+  palettesSection.innerHTML = `<h3 class="section-title">Painting palettes</h3><div class="actions-grid">${Object.entries(paintingPalettes).map(([id, palette]) => `<button class="action-btn" data-painting-palette="${id}" aria-pressed="false">${palette.label}</button>`).join('')}</div><p class="pipeline-note">Coordinate new trees, vegetation, logs and soil. Your existing marks keep their colours.</p>`;
+  panel.querySelector('.panel-body').insertBefore(palettesSection, document.getElementById('studioSelected').closest('section'));
+  const timelapseButton = document.createElement('button'); timelapseButton.id = 'studioTimelapse';
+  timelapseButton.className = 'action-btn wide'; timelapseButton.textContent = 'Record Painting Timelapse';
+  document.getElementById('studioVideo').after(timelapseButton);
   const species = () => document.getElementById('studioSpecies').value;
   let selectedLayout = null;
   function pressed(button, active) {
@@ -41,8 +57,10 @@
         ? Math.abs(sky[key] - value) < 0.001 : sky[key] === value)));
     pressed(document.getElementById('studioFinish'), finish.details);
     pressed(document.getElementById('studioGuide'), guideStep >= 0 && guides.length);
+    panel.querySelectorAll('[data-painting-palette]').forEach((b) => pressed(b, b.dataset.paintingPalette === selectedPalette));
+    variationButton.disabled = !selection || !e.getTool(selection.tool)?.varyObject;
   }
-  function snapshot() { return { ...e.serializeScene(), studio: { finish: { ...finish }, selectedLayout } }; }
+  function snapshot() { return { ...e.serializeScene(), studio: { finish: { ...finish }, selectedLayout, selectedPalette } }; }
   function syncHistory() {
     document.getElementById('studioUndo').disabled = history.length < 2;
     document.getElementById('studioRedo').disabled = !future.length;
@@ -50,7 +68,7 @@
   function commit() {
     clearTimeout(timer);
     syncButtons();
-    if (restoring || drag || forestBusy) return;
+    if (restoring || drag || forestBusy || recording) return;
     const scene = snapshot();
     if (history.length && JSON.stringify(history.at(-1)) === JSON.stringify(scene)) return;
     history.push(scene); if (history.length > 24) history.shift(); future.length = 0; syncHistory();
@@ -58,12 +76,17 @@
   function restore(scene) {
     forestJob++;
     restoring = true;
-    try { e.restoreScene(clone(scene)); Object.assign(finish, scene.studio?.finish || { mist: 0, details: false }); selection = null; selectedLayout = scene.studio?.selectedLayout || null; }
+    try {
+      e.restoreScene(clone(scene)); Object.assign(finish, scene.studio?.finish || { mist: 0, details: false });
+      selection = null; selectedLayout = scene.studio?.selectedLayout || null;
+      selectedPalette = scene.studio?.selectedPalette || null;
+      if (selectedPalette && paintingPalettes[selectedPalette]) e.emit('paintingpalette', { id: selectedPalette, colors: paintingPalettes[selectedPalette] });
+    }
     finally { restoring = false; }
     syncHistory(); syncButtons(); e.requestOverlay();
   }
-  function undo() { if (history.length < 2) return; future.push(history.pop()); restore(history.at(-1)); }
-  function redo() { if (!future.length) return; const scene = future.pop(); history.push(scene); restore(scene); }
+  function undo() { if (recording || history.length < 2) return; future.push(history.pop()); restore(history.at(-1)); }
+  function redo() { if (recording || !future.length) return; const scene = future.pop(); history.push(scene); restore(scene); }
   e.on('scenecommit', commit);
   for (const event of ['skychange', 'groundchange', 'camerachange']) e.on(event, () => {
     if (!restoring) { clearTimeout(timer); timer = setTimeout(commit, 450); }
@@ -146,7 +169,7 @@
       points = []; preview();
     }, onDeactivate() { points = []; preview(); }
   });
-  function selectedText() { document.getElementById('studioSelected').textContent = selection ? `${selection.label} selected — drag to move.` : 'Click an object to select it.'; }
+  function selectedText() { document.getElementById('studioSelected').textContent = selection ? `${selection.label} selected — drag to move.` : 'Click an object to select it.'; syncButtons(); }
   e.registerTool('edit', {
     label: 'Move Objects',
     onPointerDown(pos) {
@@ -172,6 +195,21 @@
   function remove() { if (!selection) return; e.deleteObject(selection.tool, selection.id); selection = null; selectedText(); commit(); preview(); }
   document.getElementById('studioSmaller').onclick = () => resize(0.85); document.getElementById('studioLarger').onclick = () => resize(1.15);
   document.getElementById('studioDelete').onclick = remove;
+  variationButton.onclick = () => {
+    if (!selection) return;
+    e.varyObject(selection.tool, selection.id);
+    selection = e.getSceneObjects().find((o) => o.tool === selection.tool && o.id === selection.id);
+    selectedText(); commit(); preview();
+  };
+  palettesSection.querySelectorAll('[data-painting-palette]').forEach((b) => {
+    b.onclick = () => {
+      selectedPalette = b.dataset.paintingPalette;
+      const colors = paintingPalettes[selectedPalette];
+      e.emit('paintingpalette', { id: selectedPalette, colors });
+      e.setGround({ farColor: colors.soil, nearColor: colors.soil });
+      commit(); syncButtons();
+    };
+  });
   panel.querySelectorAll('[data-brush]').forEach((b) => { b.onclick = () => { e.setActiveTool(b.dataset.brush); open(); }; });
   const looks = {
     golden: { hour: 17, season: 'summer', haze: 0.25, glow: 0.8, exposure: 1 },
@@ -247,6 +285,44 @@
       message('Postcard recorded. The animation lasts 8 seconds.');
     } catch (error) { message(`Recording failed: ${error.message}`); }
     finally { clearInterval(interval); stream.getTracks().forEach((track) => track.stop()); recording = false; document.getElementById('studioVideo').disabled = false; }
+  };
+  timelapseButton.onclick = async () => {
+    if (recording || forestBusy) return;
+    commit();
+    if (history.length < 2) { message('Paint a few strokes first, then record how your scene was built.'); return; }
+    const canvas = document.getElementById('viewCanvas');
+    if (!window.MediaRecorder || !canvas.captureStream) { message('Video recording is unavailable in this browser.'); return; }
+    const finalScene = snapshot(), frames = history.map(clone), active = e.activeToolId;
+    const originalGuides = guides, originalSelection = selection;
+    const type = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/mp4', 'video/webm'].find((mime) => MediaRecorder.isTypeSupported(mime));
+    const stream = canvas.captureStream(30), chunks = [];
+    let interval = null, recorder = null;
+    try {
+      recording = true; guides = []; selection = null;
+      timelapseButton.disabled = true; document.getElementById('studioVideo').disabled = true;
+      message('Replaying your painting, then recording the living landscape…');
+      restore(frames[0]);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      const stopped = new Promise((resolve, reject) => { recorder.onstop = resolve; recorder.onerror = reject; });
+      recorder.start(); interval = setInterval(() => e.requestOverlay(), 33);
+      const duration = Math.max(180, 6000 / frames.length);
+      for (const frame of frames.slice(1)) { await new Promise((resolve) => setTimeout(resolve, duration)); restore(frame); }
+      restore(finalScene);
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      recorder.stop(); await stopped;
+      download(new Blob(chunks, { type: recorder.mimeType }), `nature-timelapse.${recorder.mimeType.includes('mp4') ? 'mp4' : 'webm'}`);
+      message('Painting timelapse recorded. Your editable painting is restored.');
+    } catch (error) { message(`Timelapse failed: ${error.message}`); }
+    finally {
+      clearInterval(interval);
+      if (recorder?.state === 'recording') recorder.stop();
+      stream.getTracks().forEach((track) => track.stop());
+      restore(finalScene); guides = originalGuides; selection = originalSelection; e.setActiveTool(active);
+      recording = false; timelapseButton.disabled = false; document.getElementById('studioVideo').disabled = false;
+      preview();
+    }
   };
   const resetButton = document.getElementById('topbarResetBtn'); resetButton.addEventListener('click', () => { selection = null; guides = []; finish.mist = 0; finish.details = false; commit(); });
   resetButton.addEventListener('click', () => { forestJob++; });

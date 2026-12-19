@@ -431,7 +431,10 @@
 
     addSnowLayer(engine.layers.hill.canvas,
       Math.min(8, 2 + depthCap * 0.5), cover * 0.92, cover * 0.55, null);
-    occludeSnow('water', 'wood', 'leaf', 'folliage', 'rock');
+    occludeSnow('water', 'scenery', 'wood', 'leaf', 'folliage', 'rock');
+    addSnowLayer(engine.layers.scenery.canvas,
+      Math.min(8, 1 + depthCap * 0.4), cover * 0.9, cover * 0.28, null);
+    occludeSnow('wood', 'leaf', 'folliage', 'rock');
     addSnowLayer(engine.layers.wood.canvas,
       Math.min(11, 1.5 + depthCap * 0.55), Math.min(1, cover * 0.98),
       Math.min(0.45, cover * 0.38), groundY);
@@ -458,7 +461,7 @@
   engine.on('layerchange', (name) => {
     if (name === 'cloud') {
       cloudSampleNow = true;
-    } else if (['wood', 'leaf', 'hill', 'rock', 'folliage', 'water'].includes(name)) {
+    } else if (['wood', 'leaf', 'hill', 'rock', 'folliage', 'water', 'scenery'].includes(name)) {
       snowDirty = true;
     }
   });

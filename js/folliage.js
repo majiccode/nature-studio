@@ -636,4 +636,5 @@
       renderFlowerLayer();
     }
   });
+  engine.on('paintingpalette', ({ colors }) => { settings.color = colors.grass; settings.accentColor = colors.accent; });
 })();

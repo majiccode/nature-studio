@@ -65,6 +65,7 @@ uniform sampler2D uCloud;
 uniform sampler2D uHill;
 uniform sampler2D uDirt;
 uniform sampler2D uWater;
+uniform sampler2D uScenery;
 uniform sampler2D uRock;
 uniform sampler2D uLeaf;
 uniform sampler2D uFolliage;
@@ -164,6 +165,8 @@ void main() {
   vec4 dirt = texture(uDirt, worldUv);
   color = mix(color, toLinear(dirt.rgb), dirt.a);
   color = mix(color, toLinear(water.rgb), water.a);
+  vec4 scenery = texture(uScenery, worldUv);
+  color = mix(color, toLinear(scenery.rgb), scenery.a);
   vec4 wood = texture(uWood, worldUv);
   color = mix(color, toLinear(wood.rgb), wood.a);
   vec4 leaf = texture(uLeaf, worldUv);
@@ -534,6 +537,7 @@ void main() {
       'uHill',
       'uDirt',
       'uWater',
+      'uScenery',
       'uRock',
       'uLeaf',
       'uFolliage',
@@ -551,7 +555,7 @@ void main() {
 
     // Source layer textures (updated from the 2D canvases). A dirty entry is
     // true for a full upload, false when clean, or a rect for a partial upload.
-    const layerTex = { cloud: null, hill: null, dirt: null, water: null, wood: null, leaf: null, folliage: null, rock: null, snow: null };
+    const layerTex = { cloud: null, hill: null, dirt: null, water: null, scenery: null, wood: null, leaf: null, folliage: null, rock: null, snow: null };
     const layerDirty = Object.fromEntries(Object.keys(layerTex).map((key) => [key, true]));
 
     // Ordered post-effect stack (controlled by the Camera tool)
@@ -818,6 +822,9 @@ void main() {
       gl.activeTexture(gl.TEXTURE8);
       gl.bindTexture(gl.TEXTURE_2D, layerTex.dirt);
       gl.uniform1i(sceneU.uDirt, 8);
+      gl.activeTexture(gl.TEXTURE9);
+      gl.bindTexture(gl.TEXTURE_2D, layerTex.scenery);
+      gl.uniform1i(sceneU.uScenery, 9);
 
       gl.uniform2f(sceneU.uRes, width, height);
       gl.uniform2f(sceneU.uOutRes, outWidth, outHeight);
