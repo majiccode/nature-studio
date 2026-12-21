@@ -12,7 +12,9 @@
     roughness: 1,
     bark: 'oak',
     foliage: 'summer',
-    species: 'broadleaf'
+    species: 'broadleaf',
+    canopyDensity: 1,
+    leafCarpetAmount: 1200
   };
 
   let width = 0;
@@ -1809,6 +1811,189 @@
     staticLeavesDirty = true;
   }
 
+  function addDenseFoliageCluster(x, y, palette, shape, rootDepth, density) {
+    const leaves = [];
+    const countBase = shape === 'pine' ? 8 : shape === 'maple' ? 7 : 9;
+    const countSpan = shape === 'pine' ? 6 : shape === 'maple' ? 5 : 6;
+    const spreadBase = shape === 'pine' ? 17 : shape === 'maple' ? 16 : 19;
+    const spreadSpan = shape === 'pine' ? 14 : shape === 'maple' ? 18 : 22;
+    const sizeBase = shape === 'pine' ? 7 : shape === 'maple' ? 5.5 : 6.5;
+    const sizeSpan = shape === 'pine' ? 6 : shape === 'maple' ? 5 : 6;
+    const clusterCount = countBase + Math.floor(Math.random() * countSpan);
+    const spread = (spreadBase + Math.random() * spreadSpan) * (0.9 + Math.min(1.8, density) * 0.1);
+
+    for (let i = 0; i < clusterCount; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = Math.sqrt(Math.random()) * spread;
+      const lx = Math.cos(ang) * dist;
+      const ly = Math.sin(ang) * dist * (shape === 'pine' ? 0.9 : 0.85);
+
+      let colorIdx = Math.floor(Math.random() * palette.length);
+      if (ly < -spread * 0.25) {
+        colorIdx = Math.min(palette.length - 1, colorIdx + 1);
+      } else if (ly > spread * 0.25) {
+        colorIdx = Math.max(0, colorIdx - 1);
+      }
+
+      leaves.push({
+        dx: lx,
+        dy: ly,
+        size: (sizeBase + Math.random() * sizeSpan) * (0.85 + Math.random() * 0.3),
+        rot: Math.random() * Math.PI * 2,
+        color: palette[colorIdx],
+        variant: randomLeafVariant(),
+        shape,
+        evergreen: shape === 'pine',
+        tilt: 0.65 + Math.random() * 0.35
+      });
+    }
+
+    attachedClusters.push({
+      x,
+      y,
+      phase: Math.random() * Math.PI * 2,
+      stiffness: 0.6 + Math.random() * 0.7,
+      rootDepth,
+      leaves
+    });
+    staticLeavesDirty = true;
+  }
+
+  function populateLeaves() {
+    if (!width || !height) return;
+    if (branches.length === 0) paintStarterTree();
+    if (branches.length === 0) return;
+
+    const palette = currentLeafPalette();
+    const shape = currentLeafShape();
+    const density = clamp(Number(settings.canopyDensity) || 1, 0.2, 1.8);
+    const anchors = [];
+
+    for (const branch of branches) {
+      const rd = branch.rootDepth ?? branch.nodes[0].y;
+      const collect = (nodes, isTwig) => {
+        for (const node of nodes) {
+          if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) continue;
+          if (node.y >= rd - 12 || node.y < -60) continue;
+          const r = Number(node.r) || 0;
+          if (isTwig) {
+            if (r <= 6.5) anchors.push({ x: node.x, y: node.y, rd, weight: 0.9 });
+          } else if (r <= 10) {
+            anchors.push({ x: node.x, y: node.y, rd, weight: 0.42 });
+          } else if (r <= 15) {
+            anchors.push({ x: node.x, y: node.y, rd, weight: 0.18 });
+          }
+        }
+      };
+      collect(branch.nodes, false);
+      for (const twig of branch.subTwigs || []) collect(twig.nodes, true);
+    }
+    if (!anchors.length) return;
+
+    for (let i = anchors.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [anchors[i], anchors[j]] = [anchors[j], anchors[i]];
+    }
+
+    attachedClusters = [];
+    dormantClusters = [];
+    const cell = Math.max(10, 22 / Math.sqrt(density));
+    const grid = new Map();
+    const addAt = (x, y, rd) => {
+      const cx = clamp(x, -20, width + 20);
+      const cy = Math.min(y, rd - 18);
+      const key = `${Math.floor(cx / cell)},${Math.floor(cy / cell)}`;
+      if (grid.has(key)) return false;
+      grid.set(key, true);
+      addDenseFoliageCluster(cx, cy, palette, shape, rd, density);
+      return true;
+    };
+
+    const boost = Math.min(1.6, 0.55 + density * 0.5);
+    for (const anchor of anchors) {
+      if (Math.random() > Math.min(1, anchor.weight * boost)) continue;
+      const ang = Math.random() * Math.PI * 2;
+      const dist = Math.sqrt(Math.random()) * cell * 1.5;
+      addAt(anchor.x + Math.cos(ang) * dist, anchor.y + Math.sin(ang) * dist, anchor.rd);
+    }
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const anchor of anchors) {
+      if (anchor.x < minX) minX = anchor.x;
+      if (anchor.x > maxX) maxX = anchor.x;
+      if (anchor.y < minY) minY = anchor.y;
+      if (anchor.y > maxY) maxY = anchor.y;
+    }
+    const reach = cell * 4.4;
+    const buckets = new Map();
+    for (const anchor of anchors) {
+      const key = `${Math.floor(anchor.x / reach)},${Math.floor(anchor.y / reach)}`;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(anchor);
+    }
+    const nearestAnchor = (x, y) => {
+      const gx = Math.floor(x / reach);
+      const gy = Math.floor(y / reach);
+      let best = null;
+      let bestD = Infinity;
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oy = -1; oy <= 1; oy++) {
+          const bucket = buckets.get(`${gx + ox},${gy + oy}`);
+          if (!bucket) continue;
+          for (const anchor of bucket) {
+            const d = (anchor.x - x) ** 2 + (anchor.y - y) ** 2;
+            if (d < bestD) { bestD = d; best = anchor; }
+          }
+        }
+      }
+      return bestD <= reach * reach ? best : null;
+    };
+
+    const spanX = Math.max(cell, maxX - minX);
+    const spanY = Math.max(cell, maxY - minY);
+    const samples = Math.round((spanX + reach) * (spanY + reach * 0.7) / (cell * cell) * 0.22 * density);
+    const acceptChance = Math.min(0.95, 0.45 + density * 0.35);
+    for (let i = 0; i < samples; i++) {
+      const x = minX - reach * 0.5 + Math.random() * (spanX + reach);
+      const y = minY - reach * 0.35 + Math.random() * (spanY + reach * 0.7);
+      if (Math.random() > acceptChance) continue;
+      const anchor = nearestAnchor(x, y);
+      if (!anchor || y >= anchor.rd - 20) continue;
+      addAt(x, y, anchor.rd);
+    }
+
+    staticLeavesDirty = true;
+    leavesDirty = true;
+    updateAndRenderLeaves(performance.now());
+  }
+
+  function scatterFallenLeaves() {
+    if (!width || !height) return;
+    const palette = currentLeafPalette();
+    const shape = currentLeafShape();
+    const amount = Math.round(clamp(Number(settings.leafCarpetAmount) || 1200, 50, 6000));
+    const span = Math.max(1, height - groundY - 6);
+    for (let i = 0; i < amount; i++) {
+      const depth = Math.pow(Math.random(), 0.82);
+      const y = groundY + 4 + depth * span;
+      const size = (4 + depth * 8) * (0.65 + Math.random() * 0.75) * (shape === 'maple' ? 0.92 : 1);
+      const colorIdx = Math.min(palette.length - 1, Math.floor(Math.pow(Math.random(), 0.85) * palette.length));
+      settledLeaves.push({
+        x: Math.random() * width,
+        y,
+        size,
+        angle: Math.random() * Math.PI * 2,
+        color: palette[colorIdx],
+        variant: randomLeafVariant(),
+        shape
+      });
+    }
+    if (settledLeaves.length > 9000) settledLeaves.splice(0, settledLeaves.length - 9000);
+    staticLeavesDirty = true;
+    leavesDirty = true;
+    updateAndRenderLeaves(performance.now());
+  }
+
   function drawLeaf(ctx, x, y, size, angle, color, variant, tilt = 1, shape = currentLeafShape()) {
     // Rotate the sun into blade space; quantised directions share baked sprites.
     const lightAngle = Math.atan2(-leafLight.dirY, -leafLight.dirX) - angle;
@@ -2344,6 +2529,8 @@
 
     actions: {
       leafShower,
+      populateLeaves,
+      scatterFallenLeaves,
       windGust,
       undoBranch,
       clearLeaves

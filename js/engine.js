@@ -164,7 +164,11 @@
 
   // Sky / atmosphere state. The rendered gradients and the tree lighting are
   // both derived from these values, so the whole scene stays consistent.
-  const skyState = { hour: 12, haze: 0.35, glow: 0.6, exposure: 1.0, season: 'summer' };
+  const skyState = {
+    hour: 12, haze: 0.35, glow: 0.6, exposure: 1.0, season: 'summer',
+    customSky: false, skyTop: '#1f86e0', skyMid: '#41a8ef', skyHorizon: '#cdeefa',
+    sunX: null, sunY: null
+  };
   const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
 
   // Ordered post-effect stack, driven by the Camera tool UI
@@ -546,6 +550,17 @@
 
   function getSky() {
     const sky = gradeSeason(interpolateSky(skyState.hour));
+    if (skyState.customSky) {
+      const top = /^#[0-9a-f]{6}$/i.test(skyState.skyTop || '') ? skyState.skyTop : sky.sky[0];
+      const mid = /^#[0-9a-f]{6}$/i.test(skyState.skyMid || '') ? skyState.skyMid : sky.sky[1];
+      const horizon = /^#[0-9a-f]{6}$/i.test(skyState.skyHorizon || '') ? skyState.skyHorizon : sky.sky[3];
+      sky.sky = [top, mid, mixColor(mid, horizon, 0.62), horizon];
+    }
+    if (skyState.sunX != null || skyState.sunY != null) {
+      if (skyState.sunX != null) sky.sun.x = clamp(skyState.sunX, 0, 1);
+      if (skyState.sunY != null) sky.sun.y = clamp(skyState.sunY, 0, 1);
+      if (skyState.sunX != null) sky.light.x = clamp(-(sky.sun.x - 0.5) * 2.8, -1, 1);
+    }
     // Soil colours retain the same time-of-day illumination as the original earth.
     const reference = [groundPresets.woodland.farColor, '#332b1f', groundPresets.woodland.nearColor];
     const colors = [groundState.farColor, mixColor(groundState.farColor, groundState.nearColor, 0.48), groundState.nearColor];
@@ -721,6 +736,19 @@
       skyState.exposure = clamp(parseFloat(patch.exposure), 0.1, 3);
     }
     if (SEASONS.includes(patch.season)) skyState.season = patch.season;
+    if (patch.customSky != null) skyState.customSky = Boolean(patch.customSky);
+    for (const key of ['skyTop', 'skyMid', 'skyHorizon']) {
+      if (/^#[0-9a-f]{6}$/i.test(patch[key] || '')) skyState[key] = patch[key];
+    }
+    for (const key of ['sunX', 'sunY']) {
+      if (!(key in patch)) continue;
+      if (patch[key] == null || patch[key] === '') {
+        skyState[key] = null;
+      } else {
+        const value = parseFloat(patch[key]);
+        if (Number.isFinite(value)) skyState[key] = clamp(value, 0, 1);
+      }
+    }
     drawBackground();
     requestRender();
     emit('skychange', getSky());

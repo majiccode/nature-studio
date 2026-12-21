@@ -42,6 +42,7 @@
   let windPhase = 0;
   let lastTime = null;
   let nextStrokeId = 1;
+  let undoGroups = [];
 
   const FLOWERS = [
     { name: 'poppy', petals: 5, width: 0.72, colors: ['#eb443c', '#f26a48', '#cc2e49'], center: '#29202c' },
@@ -456,7 +457,43 @@
     }
     if (pos) appendPoint(pos);
     strokes.push(activeStroke);
+    undoGroups.push([activeStroke.id]);
     activeStroke = null;
+    redraw();
+  }
+
+  function fillMeadow() {
+    finishStroke();
+    const groundY = engine.groundY;
+    const span = engine.height - groundY;
+    if (!engine.width || span <= 1) return;
+    const addedIds = [];
+    const base = { ...settings };
+    const fillBrush = Math.max(Number(base.brushSize) || 42, 96);
+    const rowStep = Math.max(14, fillBrush * 0.2);
+    const rows = Math.max(2, Math.ceil(span / rowStep));
+    const segments = 26;
+    for (let r = 0; r < rows; r++) {
+      const t = rows === 1 ? 0.5 : r / (rows - 1);
+      const y = groundY + (0.03 + t * 0.92) * span + (Math.random() - 0.5) * rowStep * 0.8;
+      const points = [];
+      let drift = 0;
+      for (let k = 0; k <= segments; k++) {
+        drift = drift * 0.55 + (Math.random() - 0.5) * rowStep * 0.85;
+        const x = (k / segments) * engine.width + (Math.random() - 0.5) * 110;
+        const yy = clamp(y + drift, groundY, engine.height - 0.5);
+        points.push({ x: clamp(x, 0, engine.width) / engine.width, y: yy / engine.height });
+      }
+      const id = nextStrokeId++;
+      addedIds.push(id);
+      strokes.push({
+        id,
+        seed: Math.floor(Math.random() * 4294967296),
+        settings: { ...base, bank: false, brushSize: fillBrush * (0.94 + Math.random() * 0.12) },
+        points
+      });
+    }
+    undoGroups.push(addedIds);
     redraw();
   }
 
@@ -503,7 +540,7 @@
     restore(data) {
       Object.assign(settings, data.settings); strokes = data.strokes || []; flowers = data.flowers || [];
       fallingFlowers = data.fallingFlowers || []; dormantFlowers = data.dormantFlowers || [];
-      nextStrokeId = data.nextStrokeId || 1; detachedFlowers = []; activeStroke = null; redraw();
+      nextStrokeId = data.nextStrokeId || 1; detachedFlowers = []; activeStroke = null; undoGroups = []; redraw();
     },
     getObjects() {
       return strokes.map((stroke) => ({ id: stroke.id, label: 'Ground cover',
@@ -555,6 +592,7 @@
       dormantFlowers = [];
       windForce = 0;
       activeStroke = null;
+      undoGroups = [];
       redraw();
     },
     setSettings(patch) {
@@ -569,9 +607,23 @@
     },
     actions: {
       wildflowerShower,
+      fillMeadow,
       clearFlowers() { flowers = []; fallingFlowers = []; detachedFlowers = []; dormantFlowers = []; settledDirty = true; dirty = true; },
-      undoStroke() { activeStroke = null; strokes.pop(); redraw(); },
-      clearCover() { activeStroke = null; strokes = []; redraw(); }
+      undoStroke() {
+        activeStroke = null;
+        while (undoGroups.length) {
+          const ids = new Set(undoGroups.pop());
+          const remaining = strokes.filter((stroke) => !ids.has(stroke.id));
+          if (remaining.length !== strokes.length) {
+            strokes = remaining;
+            redraw();
+            return;
+          }
+        }
+        strokes.pop();
+        redraw();
+      },
+      clearCover() { activeStroke = null; strokes = []; undoGroups = []; redraw(); }
     },
     tick(time) {
       if (bankMaskDirty) { bankMaskDirty = false; redraw(); }

@@ -190,9 +190,34 @@
         </section>
 
         <section class="panel-section">
+          <h3 class="section-title">Canopy &amp; leaf litter</h3>
+          <div class="control">
+            <div class="control-head">
+              <label for="canopyDensity">Canopy Density</label>
+              <span class="value" id="canopyDensityValue">1.0×</span>
+            </div>
+            <input type="range" id="canopyDensity" min="0.2" max="1.8" step="0.1" value="1"
+              title="How full Populate Leaves makes the canopy">
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <label for="leafCarpetAmount">Fallen Leaf Amount</label>
+              <span class="value" id="leafCarpetAmountValue">1200</span>
+            </div>
+            <input type="range" id="leafCarpetAmount" min="100" max="5000" step="100" value="1200"
+              title="Number of leaves scattered by Scatter Fallen Leaves">
+          </div>
+          <div class="actions-grid">
+            <button id="scatterLeavesBtn" class="action-btn wide">Scatter Fallen Leaves</button>
+          </div>
+          <p class="pipeline-note">Populate Leaves fills every tree instantly with dense foliage clusters. Scatter Fallen Leaves carpets the ground with loose leaves in the current foliage palette.</p>
+        </section>
+
+        <section class="panel-section">
           <h3 class="section-title">Actions</h3>
           <div class="actions-grid">
             <button id="showerBtn" class="action-btn primary">Leaf Shower</button>
+            <button id="populateLeavesBtn" class="action-btn primary">Populate Leaves</button>
             <button id="windBtn" class="action-btn">Wind Gust</button>
             <button id="undoBtn" class="action-btn">Undo Branch</button>
             <button id="clearLeavesBtn" class="action-btn wide">Clear Leaves</button>
@@ -318,10 +343,11 @@
         <section class="panel-section">
           <h3 class="section-title">Actions</h3>
           <div class="actions-grid">
+            <button id="fillMeadowBtn" class="action-btn primary wide">Fill Meadow</button>
             <button id="undoFolliageBtn" class="action-btn">Undo Stroke</button>
             <button id="clearFolliageBtn" class="action-btn">Clear Cover</button>
           </div>
-          <p class="pipeline-note" id="folliageHelp">Start on the ground and pull upward for taller grass. Sweep or scribble for a mossy carpet. Settings apply to new strokes.</p>
+          <p class="pipeline-note" id="folliageHelp">Start on the ground and pull upward for taller grass. Sweep or scribble for a mossy carpet. Fill Meadow carpets the whole foreground in rows using your current grass colours, height and density. Settings apply to new strokes.</p>
         </section>
       </div>
     </aside>
@@ -453,6 +479,47 @@
             </div>
             <input type="range" id="exposure" min="0.2" max="2.5" step="0.05" value="1">
           </div>
+        </section>
+
+        <section class="panel-section">
+          <h3 class="section-title">Sky design</h3>
+          <label class="toggle-row">
+            <input type="checkbox" id="customSkyToggle">
+            <span>Custom sky colours</span>
+          </label>
+          <div class="control">
+            <div class="control-head">
+              <label for="skyTopColor">Sky Top</label>
+              <input type="color" id="skyTopColor" value="#1f86e0">
+            </div>
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <label for="skyMidColor">Sky Middle</label>
+              <input type="color" id="skyMidColor" value="#41a8ef">
+            </div>
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <label for="skyHorizonColor">Sky Horizon</label>
+              <input type="color" id="skyHorizonColor" value="#cdeefa">
+            </div>
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <label for="sunX">Sun X</label>
+              <span class="value" id="sunXValue">77%</span>
+            </div>
+            <input type="range" id="sunX" min="0" max="100" step="1" value="77">
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <label for="sunY">Sun Height</label>
+              <span class="value" id="sunYValue">53%</span>
+            </div>
+            <input type="range" id="sunY" min="0" max="100" step="1" value="53">
+          </div>
+          <p class="pipeline-note">Custom colours replace the time-of-day gradient while keeping the scene's light and season. Moving the sun also steers sun glow and shadow direction.</p>
         </section>
 
         <section class="panel-section">

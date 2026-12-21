@@ -14,6 +14,8 @@
   const barkSelect = document.getElementById('barkStyle');
   const foliageSelect = document.getElementById('foliagePalette');
   const treeSpeciesSelect = document.getElementById('treeSpecies');
+  const canopyDensityInput = document.getElementById('canopyDensity');
+  const leafCarpetAmountInput = document.getElementById('leafCarpetAmount');
 
   const skyPanel = document.getElementById('skyPanel');
   const closeSkyPanelBtn = document.getElementById('closeSkyPanel');
@@ -28,6 +30,15 @@
   const skyPresets = document.getElementById('skyPresets');
   const seasonPresets = document.getElementById('seasonPresets');
   const skySwatches = document.getElementById('skySwatches');
+  const customSkyToggle = document.getElementById('customSkyToggle');
+  const skyTopColor = document.getElementById('skyTopColor');
+  const skyMidColor = document.getElementById('skyMidColor');
+  const skyHorizonColor = document.getElementById('skyHorizonColor');
+  const sunXInput = document.getElementById('sunX');
+  const sunYInput = document.getElementById('sunY');
+  const sunXValue = document.getElementById('sunXValue');
+  const sunYValue = document.getElementById('sunYValue');
+  let sunPinned = false;
   let selectedSeason = engine.getSkyState().season;
 
   const cameraPanel = document.getElementById('cameraPanel');
@@ -98,7 +109,9 @@
       roughness: parseFloat(roughnessInput.value),
       bark: barkSelect.value,
       foliage: foliageSelect.value,
-      species: treeSpeciesSelect.value
+      species: treeSpeciesSelect.value,
+      canopyDensity: parseFloat(canopyDensityInput.value),
+      leafCarpetAmount: parseFloat(leafCarpetAmountInput.value)
     });
   }
 
@@ -258,6 +271,18 @@
   bindRange(thicknessInput, document.getElementById('thicknessValue'));
   bindRange(organicInput, document.getElementById('organicValue'));
   bindRange(roughnessInput, document.getElementById('roughnessValue'));
+  const canopyDensityValue = document.getElementById('canopyDensityValue');
+  const leafCarpetAmountValue = document.getElementById('leafCarpetAmountValue');
+  canopyDensityInput.addEventListener('input', () => {
+    canopyDensityValue.textContent = `${parseFloat(canopyDensityInput.value).toFixed(1)}\u00d7`;
+    applySettings();
+  });
+  canopyDensityValue.textContent = `${parseFloat(canopyDensityInput.value).toFixed(1)}\u00d7`;
+  leafCarpetAmountInput.addEventListener('input', () => {
+    leafCarpetAmountValue.textContent = String(Math.round(Number(leafCarpetAmountInput.value)));
+    applySettings();
+  });
+  leafCarpetAmountValue.textContent = String(Math.round(Number(leafCarpetAmountInput.value)));
   bindSelect(barkSelect);
   bindSelect(foliageSelect);
   treeSpeciesSelect.addEventListener('change', () => {
@@ -312,6 +337,7 @@
   syncGrassHeightLimit();
   document.getElementById('wildflowerShowerBtn').addEventListener('click', () => engine.runAction('wildflowerShower'));
   document.getElementById('clearFlowersBtn').addEventListener('click', () => engine.runAction('clearFlowers'));
+  document.getElementById('fillMeadowBtn').addEventListener('click', () => engine.runAction('fillMeadow'));
   document.getElementById('undoFolliageBtn').addEventListener('click', () => engine.runAction('undoStroke'));
   document.getElementById('clearFolliageBtn').addEventListener('click', () => engine.runAction('clearCover'));
 
@@ -377,13 +403,48 @@
     });
   }
 
+  function toHexColor(color) {
+    if (/^#[0-9a-f]{6}$/i.test(color || '')) return color;
+    const c = engine.parseColor(color);
+    return `#${[c[0], c[1], c[2]]
+      .map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0'))
+      .join('')}`;
+  }
+
+  function syncSkyDesign() {
+    const sky = engine.getSky();
+    if (!customSkyToggle.checked) {
+      skyTopColor.value = toHexColor(sky.sky[0]);
+      skyMidColor.value = toHexColor(sky.sky[1]);
+      skyHorizonColor.value = toHexColor(sky.sky[3]);
+    }
+    if (!sunPinned) {
+      sunXInput.value = Math.round(sky.sun.x * 100);
+      sunYInput.value = Math.round(sky.sun.y * 100);
+    }
+    sunXValue.textContent = `${Math.round(Number(sunXInput.value))}%`;
+    sunYValue.textContent = `${Math.round(Number(sunYInput.value))}%`;
+  }
+
   function applySky() {
     const hour = parseFloat(timeOfDayInput.value);
     const haze = parseFloat(hazeInput.value);
     const glow = parseFloat(glowInput.value);
     const exposure = parseFloat(exposureInput.value);
+    const patch = {
+      hour, haze, glow, exposure, season: selectedSeason,
+      customSky: customSkyToggle.checked,
+      sunX: sunPinned ? Number(sunXInput.value) / 100 : null,
+      sunY: sunPinned ? Number(sunYInput.value) / 100 : null
+    };
+    if (customSkyToggle.checked) {
+      patch.skyTop = skyTopColor.value;
+      patch.skyMid = skyMidColor.value;
+      patch.skyHorizon = skyHorizonColor.value;
+    }
 
-    engine.setSky({ hour, haze, glow, exposure, season: selectedSeason });
+    engine.setSky(patch);
+    syncSkyDesign();
 
     timeOfDayValue.textContent = formatHour(hour);
     hazeValue.textContent = `${Math.round(haze * 100)}%`;
@@ -396,11 +457,27 @@
 
   function syncSkyControls() {
     const state = engine.getSkyState();
+    const sky = engine.getSky();
     selectedSeason = state.season;
     timeOfDayInput.value = state.hour;
     hazeInput.value = state.haze;
     glowInput.value = state.glow;
     exposureInput.value = state.exposure;
+    customSkyToggle.checked = Boolean(state.customSky);
+    sunPinned = state.sunX != null || state.sunY != null;
+    sunXInput.value = Math.round(sky.sun.x * 100);
+    sunYInput.value = Math.round(sky.sun.y * 100);
+    if (state.customSky) {
+      skyTopColor.value = toHexColor(state.skyTop);
+      skyMidColor.value = toHexColor(state.skyMid);
+      skyHorizonColor.value = toHexColor(state.skyHorizon);
+    } else {
+      skyTopColor.value = toHexColor(sky.sky[0]);
+      skyMidColor.value = toHexColor(sky.sky[1]);
+      skyHorizonColor.value = toHexColor(sky.sky[3]);
+    }
+    sunXValue.textContent = `${Math.round(Number(sunXInput.value))}%`;
+    sunYValue.textContent = `${Math.round(Number(sunYInput.value))}%`;
     timeOfDayValue.textContent = formatHour(state.hour);
     hazeValue.textContent = `${Math.round(state.haze * 100)}%`;
     glowValue.textContent = `${Math.round(state.glow * 100)}%`;
@@ -410,13 +487,30 @@
     renderSkySwatches();
   }
 
+  engine.on('scenerestore', syncSkyControls);
+
   [timeOfDayInput, hazeInput, glowInput, exposureInput].forEach((input) => {
     input.addEventListener('input', applySky);
+  });
+
+  customSkyToggle.addEventListener('change', applySky);
+  [skyTopColor, skyMidColor, skyHorizonColor].forEach((input) => {
+    input.addEventListener('input', () => {
+      customSkyToggle.checked = true;
+      applySky();
+    });
+  });
+  [sunXInput, sunYInput].forEach((input) => {
+    input.addEventListener('input', () => {
+      sunPinned = true;
+      applySky();
+    });
   });
 
   skyPresets.querySelectorAll('.chip').forEach((chip) => {
     chip.addEventListener('click', () => {
       timeOfDayInput.value = chip.dataset.hour;
+      sunPinned = false;
       applySky();
     });
   });
@@ -583,6 +677,8 @@
   // Tree brush actions
   const toolActions = {
     showerBtn: 'leafShower',
+    populateLeavesBtn: 'populateLeaves',
+    scatterLeavesBtn: 'scatterFallenLeaves',
     windBtn: 'windGust',
     undoBtn: 'undoBranch',
     clearLeavesBtn: 'clearLeaves'
